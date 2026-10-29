@@ -1,5 +1,8 @@
 # ○输入法 Oime · 阶段记录（2026-09-11 晚 ~ 2026-09-12）
 
+> **本文是历史阶段快照**：只覆盖 2026-09 的那一阶段，之后的内容未再并入。
+> 后续逐轮记录见 [DEVLOG.md](DEVLOG.md)，当前版本与状态见 [BUILD_STATUS.md](BUILD_STATUS.md)。
+
 > 阶段版本：**vc34 → vc41**（0.9.24-oime → 0.9.31-oime）
 > 本阶段两条主线：**按手机侧耗电报告做优化** + **复制条/横屏/工具栏三项交互定稿**
 > 逐轮细节见 [DEVLOG.md](DEVLOG.md)，当前状态见 [BUILD_STATUS.md](BUILD_STATUS.md)
