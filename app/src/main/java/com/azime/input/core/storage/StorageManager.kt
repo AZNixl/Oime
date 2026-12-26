@@ -16,6 +16,7 @@ object StorageManager {
     private const val BACKUP_DIR = "backup"
     private const val LOGS_DIR = "logs"
 
+    val floatImagesDir: File get() = File(externalRootDir, "images/悬浮窗")
     lateinit var externalRootDir: File
         private set
     lateinit var schemaDir: File
@@ -67,6 +68,7 @@ object StorageManager {
         soundsDir.mkdirs()
         backupDir.mkdirs()
         logsDir.mkdirs()
+        floatImagesDir.mkdirs()
 
         // 轮19.46：把内置默认音效释放到外置目录（不覆盖用户自己的文件）
         copyDefaultSounds(context)

@@ -1,7 +1,7 @@
 package com.azime.input.ui.keyboard
 
 import android.graphics.BitmapFactory
-import android.os.Environment
+import com.azime.input.core.storage.StorageManager
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.ImageBitmap
@@ -12,7 +12,7 @@ internal object FloatArt {
     var session by mutableStateOf(0L)
     var visible by mutableStateOf(false)
     fun reset() { visible = false; session++ }
-    private fun folder() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS), "rime/themes/AZ/images/悬浮窗")
+    private fun folder() = StorageManager.floatImagesDir
     fun names() = folder().listFiles()?.filter { it.isFile && it.extension.equals("png", true) }?.map { it.name }?.sorted().orEmpty()
     fun decode(name: String): ImageBitmap? = runCatching {
         if (name.isBlank() || name != File(name).name || !name.endsWith(".png", true)) return null

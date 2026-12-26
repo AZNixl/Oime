@@ -1908,7 +1908,7 @@ private fun FloatingWindowSettings() {
         }
         var art by remember { mutableStateOf(km.artName()) }
         var hold by remember { mutableStateOf(km.artDelay()) }
-        SettingSwitchRow("使用 AZ 悬浮窗图片", art.isNotEmpty()) { on ->
+        SettingSwitchRow("使用悬浮窗图片", art.isNotEmpty()) { on ->
             art = if (on) "明日香.png" else ""
             km.setArt(art)
         }
@@ -1920,7 +1920,7 @@ private fun FloatingWindowSettings() {
             if (preview != null) {
                 androidx.compose.foundation.Image(bitmap = preview, contentDescription = art,
                     modifier = Modifier.fillMaxWidth().height(128.dp))
-            } else Text("读取 AZ 图片中；若无图请检查 Documents/rime/themes/AZ/images/悬浮窗 和存储权限。无图时使用原样式。")
+            } else Text("读取图片中；若无图请检查 Documents/Oime/images/悬浮窗 和存储权限。无图时使用原样式。")
             Text("当前：$art")
             names.chunked(2).forEach { pair ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
