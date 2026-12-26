@@ -1,4 +1,5 @@
 package com.azime.input.ime
+import com.azime.input.core.diag.Perf
 
 import androidx.compose.ui.graphics.toArgb
 import android.content.ClipboardManager
@@ -284,8 +285,35 @@ class AZimeService : InputMethodService() {
         if (!restarting) runCatching { applyAutoPageForEditor(info) }
     }
 
+    private var drawStart = 0L
+    private var opening = 0L
+    private var measuredView: View? = null
+    private val drawObserver = android.view.ViewTreeObserver.OnPreDrawListener {
+        if (opening != 0L || drawStart != 0L) {
+            val now = System.nanoTime()
+            if (opening != 0L) Perf.open.add((now - opening) / 1000)
+            if (drawStart != 0L) Perf.nextDraw.add((now - drawStart) / 1000)
+            opening = 0L
+            drawStart = 0L
+        }
+        true
+    }
+    private fun stopMeasurement() {
+        measuredView?.viewTreeObserver?.takeIf { it.isAlive }?.removeOnPreDrawListener(drawObserver)
+        measuredView = null
+        opening = 0L
+        drawStart = 0L
+        Perf.hide()
+    }
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
+        val startNs = System.nanoTime()
         super.onStartInputView(info, restarting)
+        if (measuredView == null) {
+            opening = startNs
+            measuredView = window?.window?.decorView
+            measuredView?.viewTreeObserver?.addOnPreDrawListener(drawObserver)
+            Perf.show(scope)
+        }
         com.azime.input.core.diag.Diag.info("Boot", "onStartInputView 开始（super 已调 ✓，键盘要显示了）")
         lifecycleOwner.resume()
         currentEditorInfo = info
@@ -377,6 +405,7 @@ class AZimeService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        stopMeasurement()
         // 轮19.76：**这里不能收浮窗** —— 不少 App 在组合变化/自绘输入框刷新时会反复触发
         // onFinishInputView ⇒ 打两个字母浮窗就被关掉（用户实测"打两个字母就消失"）✗
         // 正确的收网时机是窗口真正隐藏（onWindowHidden）或服务销毁（onDestroy）✓
@@ -416,6 +445,7 @@ class AZimeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        stopMeasurement()
         invalidateAi()
         instance = null
         com.azime.input.core.diag.Diag.info("IME", "onDestroy (service stopped)")
@@ -826,7 +856,12 @@ class AZimeService : InputMethodService() {
     }
 
     private fun onKeyAction(action: KeyAction) {
+        val queued = if (action is KeyAction.CharKey) System.nanoTime() else 0L
+        if (queued != 0L && android.os.Looper.myLooper() == android.os.Looper.getMainLooper() && measuredView != null) {
+            if (drawStart == 0L || queued - drawStart > 1000000000L) drawStart = queued
+        }
         scope.launch {
+            if (queued != 0L) Perf.queue.add((System.nanoTime() - queued) / 1000)
             // 轮19.4：任意按键让工具栏「复制条」消亡（原来只有上屏才消亡，条会一直占着工具栏）。
             // 仅对真正的按键动作生效——剪贴板面板自身的操作（上屏/收藏/删除/切页）不清除。
             // 轮19.18（按用户要求定稿）：复制条**只有两条消亡途径**——

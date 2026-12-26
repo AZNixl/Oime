@@ -145,8 +145,13 @@ object RimeManager {
     }
 
     /** 处理一次 X11 键值按键，返回完整状态（候选/上屏文本/preedit）。 */
-    fun processKey(keycode: Int, mask: Int = 0): RimeProcessResult =
-        if (!engineOk) emptyProcessResult() else RimeEngine.getInstance().processKeyAndGetResult(keycode, mask)
+    fun processKey(keycode: Int, mask: Int = 0): RimeProcessResult {
+        if (!engineOk) return emptyProcessResult()
+        val start = System.nanoTime()
+        val result = RimeEngine.getInstance().processKeyAndGetResult(keycode, mask)
+        com.azime.input.core.diag.Perf.rime.add((System.nanoTime() - start) / 1000)
+        return result
+    }
 
     /** 选择候选词。 */
     fun selectCandidate(index: Int): Boolean =
