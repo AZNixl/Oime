@@ -1,4 +1,6 @@
 package com.azime.input.ui.keyboard
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.widthIn
 
 import androidx.compose.foundation.border
 import androidx.compose.ui.draw.shadow
@@ -24,7 +26,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.layout.Arrangement
@@ -880,7 +881,20 @@ fun AzimeKeyboardScreen(
 
             // ── 悬浮窗（编码预览，参考 trime 悬浮窗 / 悬浮窗显示优化.lua）──
             // 输入时在键盘上方悬浮显示输入码；默认模式固定样式，自定义模式位置/字号/透明度可调
-            if (KeyboardManager.floatEnabled() && state.preedit.isNotEmpty()) {
+            if (KeyboardManager.floatEnabled()) androidx.compose.runtime.key(FloatArt.session) {
+                val name = KeyboardManager.artName()
+                val image = FloatArt.load(name)
+                val active = state.preedit.isNotEmpty()
+                val delayMs = KeyboardManager.artDelay()
+                var hold by remember { mutableStateOf(false) }
+                var lastOffset by remember { mutableStateOf(IntOffset.Zero) }
+                val allowed = FloatArt.visible && !state.showMenuPanel && !state.showSchemaPanel && !state.showClipboardPanel
+                androidx.compose.runtime.LaunchedEffect(active, allowed, image, delayMs) {
+                    if (!allowed || image == null || delayMs == 0) hold = false
+                    else if (active) hold = true
+                    else if (hold) { kotlinx.coroutines.delay(delayMs.toLong()); hold = false }
+                }
+                if ((active && (name.isEmpty() || allowed)) || (allowed && hold && image != null)) {
                 val density = LocalDensity.current
                 val custom = KeyboardManager.floatMode() == "custom"
                 val bgAlpha = if (custom) KeyboardManager.floatBgAlpha() / 100f else 0.92f
@@ -904,9 +918,7 @@ fun AzimeKeyboardScreen(
                 else c.barBg.copy(alpha = bgAlpha)
                 val vertical = KeyboardManager.floatOrientation() == "v"
                 val firstAccent = KeyboardManager.floatFirstAccent()
-                Popup(
-                    alignment = Alignment.TopStart,
-                    offset = if (hasCursor) {
+                val offset = if (!active) lastOffset else if (hasCursor) {
                         // 位置 = 光标左端，浮在光标上方 6dp（高度按实测内容高度回退修正）
                         val ox = state.cursorLeft.coerceAtLeast(0)
                         val oy = state.cursorBottom - imeTop - floatH - with(density) { 6.dp.roundToPx() }
@@ -920,12 +932,21 @@ fun AzimeKeyboardScreen(
                             with(density) { KeyboardManager.floatXDp().dp.roundToPx() },
                             with(density) { -KeyboardManager.floatYDp().dp.roundToPx() },
                         )
-                    },
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .onGloballyPositioned { floatH = it.size.height }
-                            .background(floatBg, RoundedCornerShape(10.dp))
+                    }
+                if (active && image != null) androidx.compose.runtime.SideEffect { lastOffset = offset }
+                val config = androidx.compose.ui.platform.LocalConfiguration.current
+                val width = if (image == null) 0.dp else minOf((config.screenWidthDp - 8).coerceAtLeast(1).dp,
+                    with(density) { image.width.toDp() }, (config.screenHeightDp * 0.46f * image.width / image.height).dp)
+                val height = if (image == null) 0.dp else width * (image.height.toFloat() / image.width)
+                Popup(alignment = Alignment.TopStart, offset = offset) {
+                    Box(Modifier.onGloballyPositioned { floatH = it.size.height }) {
+                    if (image != null) androidx.compose.foundation.Image(bitmap = image, contentDescription = null,
+                        modifier = Modifier.size(width, height), alpha = if (custom) bgAlpha else 1f)
+                    if (active) Column(
+                        modifier = (if (image == null) Modifier.background(floatBg, RoundedCornerShape(10.dp))
+                            else Modifier.widthIn(max = width).padding(top = height * (KeyboardManager.artTop(name) / 100f))
+                                .background(Color.White.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
+                                .horizontalScroll(androidx.compose.foundation.rememberScrollState()))
                             .padding(horizontal = 12.dp, vertical = 7.dp),
                     ) {
                         // 轮19.55：**显示完整输入码**（原来只显示前三码，余下的丢给工具栏 ⇒ 用户反馈"mn 跑到工具栏去了"）
@@ -933,7 +954,7 @@ fun AzimeKeyboardScreen(
                             text = state.preedit,
                             fontSize = pSp.sp,
                             lineHeight = (pSp * 1.16f).sp,
-                            color = c.subText,
+                            color = if (image != null) Color.DarkGray else c.subText,
                             maxLines = 1,
                         )
                         if (showCandidates.isNotEmpty()) {
@@ -955,13 +976,13 @@ fun AzimeKeyboardScreen(
                                         Text(
                                             "${i + 1} ",
                                             fontSize = (fSp * 0.62f).sp,
-                                            color = if (emphasize) c.accentKeyText.copy(alpha = 0.85f) else c.subText,
+                                            color = if (emphasize) c.accentKeyText.copy(alpha = 0.85f) else if (image != null) Color.DarkGray else c.subText,
                                         )
                                     }
                                     Text(
                                         text,
                                         fontSize = fSp.sp,
-                                        color = if (emphasize) c.accentKeyText else c.text,
+                                        color = if (emphasize) c.accentKeyText else if (image != null) Color.Black else c.text,
                                         maxLines = 1,
                                     )
                                 }
@@ -991,6 +1012,8 @@ fun AzimeKeyboardScreen(
                 }
             }
 
+                }
+            }
             // 轮19.11b：方案切换改为「**主键盘下方中间的横向悬浮栏**」
             // （原来弹出的是左上角 popup 菜单 + 整屏面板，用户要求改到键盘下方中间）
             if (state.showSchemaPanel) {

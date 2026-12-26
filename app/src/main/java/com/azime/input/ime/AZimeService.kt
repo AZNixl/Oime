@@ -1,5 +1,6 @@
 package com.azime.input.ime
 import com.azime.input.core.diag.Perf
+import com.azime.input.ui.keyboard.FloatArt
 
 import androidx.compose.ui.graphics.toArgb
 import android.content.ClipboardManager
@@ -276,6 +277,7 @@ class AZimeService : InputMethodService() {
     }
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
+        if (!restarting) FloatArt.reset()
         super.onStartInput(info, restarting)
         invalidateAi()
         // AI 会话是单编辑器临时态，切换宿主输入框必须重置，避免旧缓冲写进新输入框。
@@ -308,6 +310,7 @@ class AZimeService : InputMethodService() {
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         val startNs = System.nanoTime()
         super.onStartInputView(info, restarting)
+        FloatArt.visible = true
         if (measuredView == null) {
             opening = startNs
             measuredView = window?.window?.decorView
@@ -437,7 +440,16 @@ class AZimeService : InputMethodService() {
         super.onFinishInputView(finishingInput)
     }
 
+    override fun onWindowHidden() {
+        FloatArt.reset()
+        super.onWindowHidden()
+    }
+    override fun onWindowShown() {
+        super.onWindowShown()
+        FloatArt.visible = true
+    }
     override fun onFinishInput() {
+        FloatArt.reset()
         invalidateAi()
         RimeManager.clearComposition()
         scope.launch { refreshState() }
@@ -445,6 +457,7 @@ class AZimeService : InputMethodService() {
     }
 
     override fun onDestroy() {
+        FloatArt.reset()
         stopMeasurement()
         invalidateAi()
         instance = null

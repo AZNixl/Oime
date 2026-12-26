@@ -1,4 +1,5 @@
 package com.azime.input.ui.settings
+import com.azime.input.ui.keyboard.FloatArt
 
 import android.app.Activity
 import android.content.Intent
@@ -1904,6 +1905,41 @@ private fun FloatingWindowSettings() {
         SettingSwitchRow("启用悬浮窗（输入时显示编码）", enabled) {
             enabled = it
             km.setFloatEnabled(it)
+        }
+        var art by remember { mutableStateOf(km.artName()) }
+        var hold by remember { mutableStateOf(km.artDelay()) }
+        SettingSwitchRow("使用 AZ 悬浮窗图片", art.isNotEmpty()) { on ->
+            art = if (on) "明日香.png" else ""
+            km.setArt(art)
+        }
+        if (art.isNotEmpty()) {
+            val names by androidx.compose.runtime.produceState(initialValue = emptyList<String>()) {
+                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { FloatArt.names() }
+            }
+            val preview = FloatArt.load(art)
+            if (preview != null) {
+                androidx.compose.foundation.Image(bitmap = preview, contentDescription = art,
+                    modifier = Modifier.fillMaxWidth().height(128.dp))
+            } else Text("读取 AZ 图片中；若无图请检查 Documents/rime/themes/AZ/images/悬浮窗 和存储权限。无图时使用原样式。")
+            Text("当前：$art")
+            names.chunked(2).forEach { pair ->
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    pair.forEach { name ->
+                        OimeChip(selected = art == name, onClick = { art = name; km.setArt(name) },
+                            label = { Text(name.substringBeforeLast('.')) })
+                    }
+                }
+            }
+            var top by remember(art) { mutableStateOf(km.artTop(art)) }
+            androidx.compose.runtime.key(art) {
+                XimeSlider("文字顶部位置（按图保存）", "$top%", top.toFloat(), 0f..90f) {
+                    top = it.toInt(); km.setArtTop(art,top)
+                }
+            }
+            XimeSlider("图片延迟关闭", if (hold == 0) "立即" else "$hold ms", hold.toFloat(), 0f..2000f) {
+                hold = ((it + 25f) / 50).toInt() * 50; km.setArtDelay(hold)
+            }
+            Text("上屏后立即清除文字，只保留图片。收键盘或切换输入框立即关闭。", style = MaterialTheme.typography.bodySmall)
         }
         // 轮19.142：开关与样式**同属一张卡** ✓（用户要求 ✓）中间用细分隔线分区 ✓
         Spacer(Modifier.height(12.dp))
