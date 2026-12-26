@@ -276,6 +276,7 @@ class AZimeService : InputMethodService() {
 
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
         super.onStartInput(info, restarting)
+        invalidateAi()
         // AI 会话是单编辑器临时态，切换宿主输入框必须重置，避免旧缓冲写进新输入框。
         if (com.azime.input.core.ai.AiSession.isActive()) com.azime.input.core.ai.AiSession.turnOff()
         // 轮19.38：同一窗口内切换输入框（密码框 → 普通框）时 onStartInputView 不一定重跑，
@@ -408,12 +409,14 @@ class AZimeService : InputMethodService() {
     }
 
     override fun onFinishInput() {
+        invalidateAi()
         RimeManager.clearComposition()
         scope.launch { refreshState() }
         super.onFinishInput()
     }
 
     override fun onDestroy() {
+        invalidateAi()
         instance = null
         com.azime.input.core.diag.Diag.info("IME", "onDestroy (service stopped)")
         runCatching { clipboardManager.removePrimaryClipChangedListener(clipboardListener) }
@@ -940,6 +943,7 @@ class AZimeService : InputMethodService() {
                 // 轮19.207：刚选定 AI 功能 ⇒ 条内为空时带入选中文字（选中优先，不读剪贴板 ✓），
                 // 实时模式（翻译/润色）立刻跑一次。
                 is KeyAction.AiModePicked -> {
+                    invalidateAi()
                     val ai0 = com.azime.input.core.ai.AiSession
                     if (ai0.edit.text.isEmpty()) {
                         val sel = ai0.inputFrom(currentInputConnection)
@@ -962,6 +966,7 @@ class AZimeService : InputMethodService() {
                     refreshState()
                 }
                 is KeyAction.AiCancel -> {
+                    invalidateAi()
                     runCatching {
                         currentInputConnection?.let { ic ->
                             ic.setComposingText("", 1)
@@ -1853,11 +1858,18 @@ class AZimeService : InputMethodService() {
      */
     private suspend fun aiConfirmRun() {
         val ai = com.azime.input.core.ai.AiSession
-        val ic = currentInputConnection
-        when (ai.mode) {
+        val ic = currentInputConnection ?: return
+        if (!ai.isActive()) return
+        val mode = ai.mode
+        val original = ai.edit.text
+        when (mode) {
             com.azime.input.core.ai.AiSession.Mode.TRANSLATE,
             com.azime.input.core.ai.AiSession.Mode.POLISH -> {
-                runCatching { ic?.finishComposingText() }
+                if (aiEditJob?.isActive == true) {
+                    toast("请等待当前结果")
+                    return
+                }
+                runCatching { ic.finishComposingText() }
                 ai.result = ""
             }
             else -> {
@@ -1865,15 +1877,19 @@ class AZimeService : InputMethodService() {
                 if (src.isBlank()) {
                     // 空内容按确定 = 无操作（不关 ✓）
                 } else {
+                    val revision = aiRevision.incrementAndGet()
                     ai.status = "生成中…"
                     val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         com.azime.input.core.ai.AiManager.chat(
                             this@AZimeService, ai.systemPrompt(), src,
                         )
                     }
+                    if (revision != aiRevision.get() || ai.mode != mode ||
+                        ai.edit.text != original || currentInputConnection !== ic) return
+                    ai.status = ""
                     val out = if (r.ok && r.text.isNotBlank()) r.text else src
                     com.azime.input.core.diag.Diag.log(
-                        "AI", "confirm run ${ai.mode} ok=${r.ok} → ${out.take(24)}",
+                        "AI", "confirm run ${ai.mode} ok=${r.ok} chars=${out.length}",
                     )
                     if (r.ok) {
                         if (ai.mode == com.azime.input.core.ai.AiSession.Mode.CHAT) {
@@ -1906,101 +1922,47 @@ class AZimeService : InputMethodService() {
     // 不写 App；App composing 只保留译文（scheduleAiEditTranslate 负责）。
 
     // ── 轮19.203：AI 条内编辑 ⇒ 防抖重译（600ms ✓ 只译最后状态 ✓）────
-    private var aiEditJob: kotlinx.coroutines.Job? = null
+    private val aiRevision = java.util.concurrent.atomic.AtomicLong()
+    private fun invalidateAi() {
+        aiRevision.incrementAndGet()
+        aiEditJob?.cancel()
+    }
+    @Volatile private var aiEditJob: kotlinx.coroutines.Job? = null
 
     private fun scheduleAiEditTranslate() {
-        aiEditJob?.cancel()
+        invalidateAi()
+        val ai = com.azime.input.core.ai.AiSession
+        val mode = ai.mode
+        if (mode != com.azime.input.core.ai.AiSession.Mode.TRANSLATE &&
+            mode != com.azime.input.core.ai.AiSession.Mode.POLISH) return
+        val revision = aiRevision.get()
+        val src = ai.edit.text
+        val sys = ai.systemPrompt()
+        val ic = currentInputConnection ?: return
+        fun valid() = revision == aiRevision.get() && ai.mode == mode &&
+            ai.edit.text == src && ai.systemPrompt() == sys && currentInputConnection === ic
         aiEditJob = scope.launch {
-            kotlinx.coroutines.delay(600)
-            val aiMode = com.azime.input.core.ai.AiSession.mode
-            // 轮19.207/19.208：续写/对话没有「边打边出」语义 ⇒ 不自动执行，等确定一次跑。
-            if (aiMode == com.azime.input.core.ai.AiSession.Mode.CONTINUE ||
-                aiMode == com.azime.input.core.ai.AiSession.Mode.CHAT
-            ) return@launch
-            val src = com.azime.input.core.ai.AiSession.edit.text
-            if (src.isBlank()) {
-                // 源文删空 ⇒ 结果清空，且必须**同步清掉 App 里残留的译文 composing**
-                // （否则「删光源文，hello 还留在 App」✗）。
-                com.azime.input.core.ai.AiSession.result = ""
-                if (com.azime.input.core.ai.AiSession.isActive()) {
-                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                        currentInputConnection?.let { ic ->
-                            runCatching {
-                                ic.beginBatchEdit()
-                                ic.setComposingText("", 1)
-                                ic.endBatchEdit()
-                            }
-                        }
-                    }
-                }
-                return@launch
-            }
-            val sys = com.azime.input.core.ai.AiSession.systemPrompt()
-            val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                com.azime.input.core.ai.AiManager.chat(this@AZimeService, sys, src)
-            }
-            val out = if (r.ok && r.text.isNotBlank()) {
-                com.azime.input.core.ai.AiSession.normalizePunctuation(
-                    r.text, if (com.azime.input.core.ai.AiSession.reverse) "简体中文"
-                    else com.azime.input.core.ai.AiSession.targetLang,
-                )
-            } else ""
-            com.azime.input.core.ai.AiSession.result = out
-            com.azime.input.core.diag.Diag.log(
-                "AI", "edit translate ok=${r.ok} src=${src.take(12)} → ${out.take(24)}",
-            )
-            // 轮19.204：**译文以 composing 实时写进宿主 App** ✓（豆包链路 ✓ 可被确定/取消）
-            if (com.azime.input.core.ai.AiSession.editing) {
-                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                    currentInputConnection?.let { ic ->
-                        runCatching {
-                            ic.beginBatchEdit()
-                            ic.setComposingText(out, 1)
-                            ic.endBatchEdit()
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // ── 轮19.195：实时翻译队列（按提交顺序 ✓ 不吞字 ✓）────────────
-    private val aiQueue = java.util.concurrent.ConcurrentLinkedQueue<String>()
-    @Volatile private var aiWorker = false
-
-    private fun enqueueTranslate(src: String) {
-        // 轮19.196：原文进条内 ✓（不再直接上屏 ✗ 等用户点「确定」✓）
-        com.azime.input.core.ai.AiSession.buffer =
-            (com.azime.input.core.ai.AiSession.buffer + src).takeLast(200)
-        aiQueue.add(src)
-        com.azime.input.core.ai.AiSession.pending = aiQueue.size
-        if (aiWorker) return
-        aiWorker = true
-        scope.launch {
-            while (true) {
-                val next = aiQueue.poll() ?: break
-                val sys = com.azime.input.core.ai.AiSession.systemPrompt()
+            val out = if (src.isBlank()) "" else {
+                kotlinx.coroutines.delay(600)
+                if (!valid()) return@launch
                 val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    com.azime.input.core.ai.AiManager.chat(this@AZimeService, sys, next)
+                    com.azime.input.core.ai.AiManager.chat(this@AZimeService, sys, src)
                 }
-                val translated = if (r.ok && r.text.isNotBlank()) {
-                    com.azime.input.core.ai.AiSession.normalizePunctuation(
-                        r.text, if (com.azime.input.core.ai.AiSession.reverse) "简体中文"
-                        else com.azime.input.core.ai.AiSession.targetLang,
-                    )
-                } else ""
-                com.azime.input.core.diag.Diag.log(
-                    "AI", "live translate ok=${r.ok} ${next.take(10)} → ${translated.take(24)} err=${r.error.take(40)}",
-                )
-                // 轮19.202：**回到豆包式流程** —— 译入 result ✓ 用户点「确定(插入)」才上屏 ✓
-                val out = translated.ifBlank { next }
-                com.azime.input.core.ai.AiSession.result += out
-                com.azime.input.core.ai.AiSession.pending = aiQueue.size
+                if (!valid()) return@launch
+                if (!r.ok || r.text.isBlank()) {
+                    toast(r.error.ifBlank { "未收到结果，请重试" })
+                    return@launch
+                }
+                ai.normalizePunctuation(r.text, if (ai.reverse) "简体中文" else ai.targetLang)
             }
-            aiWorker = false
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                if (valid()) {
+                    ai.result = out
+                    runCatching { ic.setComposingText(out, 1) }
+                }
+            }
         }
     }
-
     companion object {
         /** 轮19.183：当前 IME 实例（供 AI 工具面板读取**选中文本** ✓ 面板没有 IC ✗）。onDestroy 置空 ✓ */
         @Volatile

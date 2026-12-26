@@ -317,14 +317,18 @@ object SpeechEngineManager {
                 }
                 val text = runCatching {
                     val stream = rec.createStream()
-                    stream.acceptWaveform(pcm.map { it / 32768.0f }.toFloatArray(), SAMPLE_RATE)
-                    rec.decode(stream)
-                    rec.getResult(stream).text.also { stream.release() }
+                    try {
+                        val samples = FloatArray(pcm.size) { pcm[it] / 32768.0f }
+                        stream.acceptWaveform(samples, SAMPLE_RATE)
+                        rec.decode(stream)
+                        rec.getResult(stream).text
+                    } finally {
+                        stream.release()
+                    }
                 }.getOrDefault("")
                 withMain { callbacks.onResult(text) }
             } else if (engine == ENGINE_WEB_API) {
-                val pcm = concatShorts(chunks)
-                if (pcm.isEmpty()) {
+                if (chunks.isEmpty()) {
                     withMain { callbacks.onResult("") }
                     return@launch
                 }
@@ -341,7 +345,7 @@ object SpeechEngineManager {
                     }
                     com.azime.input.core.diag.Diag.warn("Speech", "live 回退批量：${r.error}")
                 }
-                webApiTranscribe(pcm) { ok, text ->
+                webApiTranscribe(concatShorts(chunks)) { ok, text ->
                     withMain { if (ok) callbacks.onResult(text) else callbacks.onError(text) }
                 }
             }

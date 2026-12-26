@@ -1,6 +1,9 @@
 package com.azime.input.core.ai
 
 import android.content.Context
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
 
 /**
  * 轮19.195：**AI 会话状态 + 实时翻译管道**
@@ -24,10 +27,10 @@ object AiSession {
     /** 翻译目标语言（可扩展 ✓）。 */
     val LANGUAGES = listOf("英文", "日文", "韩文", "繁体中文", "法文", "德文", "俄文", "西班牙文")
 
-    @Volatile var mode: Mode = Mode.OFF
-    @Volatile var targetLang: String = "英文"
-    @Volatile var reverse: Boolean = false          // 英→中 ✓（目标改为中文）
-    @Volatile var polishStyle: Int = 0              // 0=正式 1=口语 2=简短
+    var mode by mutableStateOf(Mode.OFF)
+    var targetLang by mutableStateOf("英文")
+    var reverse by mutableStateOf(false)          // 英→中 ✓（目标改为中文）
+    var polishStyle by mutableStateOf(0)              // 0=正式 1=口语 2=简短
     val polishStyles = listOf("正式", "口语", "简短")
 
     /**
@@ -35,8 +38,7 @@ object AiSession {
      * · 有光标/选区 ✓ 可点选、可删中间字 ✓ 改完触发重译 ✓
      * · 键盘按键由 Service 路由到这里（IME 的键本来只写 App 输入框 ✗）
      */
-    @Volatile var edit: androidx.compose.ui.text.input.TextFieldValue =
-        androidx.compose.ui.text.input.TextFieldValue("")
+    var edit by mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(""))
 
     /** 是否处于「条内输入」模式（点过条内框 ✓）。 */
     @Volatile var editing: Boolean = false

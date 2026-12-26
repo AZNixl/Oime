@@ -587,12 +587,7 @@ fun AzimeKeyboardScreen(
                 }
             }
             // 轮19.196：**AI / 翻译条**（独立一条 ✓ 语言键 + 原文框 + ✕ + 确定 ✓ 参考用户截图）
-            // 轮19.201：**tick 必须在条件之前** ✓ 否则 ✕ 关闭后不重组 ⇒ 界面不消失 ✗
-            var aiTick by remember { mutableStateOf(0) }
-            androidx.compose.runtime.LaunchedEffect(Unit) {
-                while (true) { kotlinx.coroutines.delay(300); aiTick++ }
-            }
-            if (com.azime.input.core.ai.AiSession.isActive() && aiTick >= 0) {
+            if (com.azime.input.core.ai.AiSession.isActive()) {
                 val ai = com.azime.input.core.ai.AiSession
                 var funcOpen by remember { mutableStateOf(false) }
                 var langOpen by remember { mutableStateOf(false) }
@@ -661,7 +656,7 @@ fun AzimeKeyboardScreen(
                                                         ai.polishStyles.size
                                                 else -> {}
                                             }
-                                            onAction(KeyAction.AiEditChanged)
+                                            if (!langOpen) onAction(KeyAction.AiEditChanged)
                                         }
                                         .padding(horizontal = 8.dp, vertical = 8.dp),
                                     contentAlignment = Alignment.Center,
@@ -682,7 +677,7 @@ fun AzimeKeyboardScreen(
                                     onAction(KeyAction.AiModePicked)
                                 }
                             }
-                            AiMenuItem("关闭", false, cAi) { ai.turnOff(); funcOpen = false }
+                            AiMenuItem("关闭", false, cAi) { onAction(KeyAction.AiCancel); funcOpen = false }
                         }
                         AiMenu(expanded = langOpen, onDismiss = { langOpen = false }, c = cAi) {
                             com.azime.input.core.ai.AiSession.LANGUAGES.forEach { lg ->
@@ -690,6 +685,7 @@ fun AzimeKeyboardScreen(
                                     ai.targetLang = lg
                                     ai.reverse = false
                                     langOpen = false
+                                    onAction(KeyAction.AiEditChanged)
                                 }
                             }
                         }
@@ -709,7 +705,7 @@ fun AzimeKeyboardScreen(
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .height(34.dp)
+                            .height(68.dp)
                             .background(Color.White, RoundedCornerShape(17.dp))
                             .padding(start = 12.dp, end = 3.dp),
                         contentAlignment = Alignment.CenterStart,
@@ -732,9 +728,10 @@ fun AzimeKeyboardScreen(
                                 ai.edit = v
                                 if (textChanged) onAction(KeyAction.AiEditChanged)
                             },
-                            singleLine = true,
+                            singleLine = false,
+                            maxLines = 3,
                             textStyle = androidx.compose.ui.text.TextStyle(
-                                fontSize = 13.sp, color = Color(0xFF202124),
+                                fontSize = 15.sp, lineHeight = 20.sp, color = Color(0xFF202124),
                             ),
                             cursorBrush = androidx.compose.ui.graphics.SolidColor(c.accentActive),
                             modifier = Modifier
@@ -1281,11 +1278,6 @@ private fun ToolbarRow(
         return
     }
 
-    // 轮19.201：AI 状态轮询（对象非 Compose State ✓ 必须靠 tick 驱动重组 ✓）
-    var aiTick by remember { mutableStateOf(0) }
-    androidx.compose.runtime.LaunchedEffect(Unit) {
-        while (true) { kotlinx.coroutines.delay(300); aiTick++ }
-    }
     // 剪贴板条：复制后常驻，点击直接上屏；打字/新复制时消亡（参考 复制自动添加到候选.lua）
     val clipFresh = state.clipText.isNotBlank()
 
