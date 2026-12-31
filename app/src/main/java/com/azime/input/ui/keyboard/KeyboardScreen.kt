@@ -882,11 +882,17 @@ fun AzimeKeyboardScreen(
             // ── 悬浮窗（编码预览，参考 trime 悬浮窗 / 悬浮窗显示优化.lua）──
             // 输入时在键盘上方悬浮显示输入码；默认模式固定样式，自定义模式位置/字号/透明度可调
             if (KeyboardManager.floatEnabled()) androidx.compose.runtime.key(FloatArt.session) {
-                val name = KeyboardManager.artName()
+                val art = ArtStyle.live(isLandscape)
+                val name = art?.file.orEmpty()
                 val image = FloatArt.load(name)
                 val active = state.preedit.isNotEmpty()
-                val delayMs = KeyboardManager.artDelay()
+                val delayMs = art?.get("wait") ?: 0
                 var hold by remember { mutableStateOf(false) }
+                ArtStyle.rotate(art, active || hold)
+                androidx.compose.runtime.SideEffect { ArtStyle.ready = image != null && active }
+                androidx.compose.runtime.DisposableEffect(Unit) { onDispose { ArtStyle.ready=false } }
+                var moved by remember { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                var locked by remember { mutableStateOf(false) }
                 var lastOffset by remember { mutableStateOf(IntOffset.Zero) }
                 val allowed = FloatArt.visible && !state.showMenuPanel && !state.showSchemaPanel && !state.showClipboardPanel
                 androidx.compose.runtime.LaunchedEffect(active, allowed, image, delayMs) {
@@ -911,7 +917,7 @@ fun AzimeKeyboardScreen(
                 var floatH by remember { mutableStateOf(0) }
                 val hasCursor = state.cursorBottom > 0
                 // 轮19.34：候选数量可调（1~9）
-                val showCandidates = state.candidates.take(KeyboardManager.floatCandCount())
+                val showCandidates = state.candidates.take(art?.count(state.candidates.size) ?: KeyboardManager.floatCandCount())
                 // 轮19.34：背景色可自定义（0 = 跟随主题）；候选可竖向排列；首选可加强调底色
                 val customFloatBg = KeyboardManager.floatBgColor()
                 val floatBg = if (customFloatBg != 0) Color(customFloatBg).copy(alpha = bgAlpha)
@@ -935,16 +941,30 @@ fun AzimeKeyboardScreen(
                     }
                 val config = androidx.compose.ui.platform.LocalConfiguration.current
                 val width = if (image == null) 0.dp else minOf((config.screenWidthDp - 8).coerceAtLeast(1).dp,
-                    with(density) { image.width.toDp() }, (config.screenHeightDp * 0.46f * image.width / image.height).dp)
+                    with(density) { image.width.toDp() } * ((art?.get("scale") ?: 100)/100f), (config.screenHeightDp * 0.46f * image.width / image.height).dp)
                 val height = if (image == null) 0.dp else width * (image.height.toFloat() / image.width)
                 val placed = if (image == null || !active) offset else with(density) {
                     val gap = 4.dp.roundToPx()
                     val right = (config.screenWidthDp.dp.roundToPx() - width.roundToPx() - gap).coerceAtLeast(0)
-                    IntOffset(offset.x.coerceIn(0, right), minOf(offset.y, -maxOf(floatH, height.roundToPx()) - gap))
+                    val bottom = -height.roundToPx()-gap
+                    val ceiling = (gap-imeTop).coerceAtMost(bottom)
+                    val mode = art?.get("position") ?: 3
+                    val x = when(mode){0,2 -> offset.x-width.roundToPx();5,7->gap;6,8->right;4->KeyboardManager.floatXDp().dp.roundToPx();else->offset.x}
+                    val y = when(mode){0,1 -> if(hasCursor) state.cursorBottom-imeTop else bottom;4 -> -KeyboardManager.floatYDp().dp.roundToPx();5,6->bottom;7,8->ceiling;else->offset.y}
+                    IntOffset((x+(art?.get("dx")?:0).dp.roundToPx()+moved.x.toInt()).coerceIn(0,right),
+                        (y+(art?.get("wy")?:0).dp.roundToPx()+moved.y.toInt()).coerceIn(ceiling,bottom))
                 }
                 if (active && image != null) androidx.compose.runtime.SideEffect { lastOffset = placed }
                 Popup(alignment = Alignment.TopStart, offset = placed) {
-                    Box(Modifier.onGloballyPositioned { floatH = it.size.height }) {
+                    val drag = if(art!=null && image!=null && active && art["move"]!=0 && !locked)
+                        Modifier.pointerInput(name,art["move"]) {
+                            detectDragGestures(onDragEnd={if(art["move"]==2) locked=true}) { change,delta->change.consume();moved+=delta }
+                        } else Modifier
+                    Box(drag.onGloballyPositioned { floatH = it.size.height }) {
+                        if(image!=null && art!=null){
+                            androidx.compose.foundation.Image(image,null,Modifier.size(width,height),alpha=art["alpha"]/100f)
+                            if(active) ArtLine(art,state.preedit,showCandidates.map{it.text},showCandidates.map{it.comment},width,height,false){onAction(KeyAction.Candidate(it))}
+                        } else
                         FloatLayout(image, width, height, active, state.preedit, showCandidates.map { it.text },
                             KeyboardManager.artTop(name), KeyboardManager.artLeft(name), vertical, firstAccent,
                             fSp, c, custom, bgAlpha, floatBg)
@@ -1336,14 +1356,17 @@ private fun ToolbarRow(
                     }
                 }
                 val candStart = if (codeInFirstSlot && state.candidates.isNotEmpty()) 1 else 0
+                val barArt = if(floatOn && ArtStyle.ready) ArtStyle.live(androidx.compose.ui.platform.LocalConfiguration.current.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) else null
+                val splitCount = if(barArt?.on("split")==true) barArt.count(state.candidates.size) else 0
                 state.candidates.forEachIndexed { index, candidate ->
-                    if (index < candStart) return@forEachIndexed
+                    if (index < maxOf(candStart,splitCount)) return@forEachIndexed
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
                             .clickable { onAction(KeyAction.Candidate(index)) }
                             .padding(horizontal = 8.dp, vertical = 1.dp),
                     ) {
+                        if(barArt!=null && barArt.on("sync")) ArtWord(barArt,index,candidate.text,candidate.comment) else {
                         if (index < 9) {
                             Text("${index + 1} ", fontSize = (candSp * 0.62f).sp, color = c.subText)
                         }
@@ -1352,6 +1375,7 @@ private fun ToolbarRow(
                         if (candidate.comment.isNotBlank()) {
                             Spacer(Modifier.width(3.dp))
                             Text(candidate.comment, fontSize = (candSp * 0.62f).sp, maxLines = 1, color = c.subText)
+                        }
                         }
                     }
                 }

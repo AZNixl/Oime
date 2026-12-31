@@ -312,6 +312,7 @@ fun SettingsScreen(
             showManage -> showManage = false
             subPage == "wasr:__ai__" -> subPage = "ai"               // AI 配置页 → 回 AI ✓
             subPage.startsWith("wasr:") -> subPage = "handwriting"   // 语音配置页 → 回语音页 ✓
+            subPage == "artStudio" -> subPage = "float"
             else -> subPage = "main"
         }
     }
@@ -396,6 +397,7 @@ fun SettingsScreen(
                             showManage -> showManage = false
                             subPage == "wasr:__ai__" -> subPage = "ai"
                             subPage.startsWith("wasr:") -> subPage = "handwriting"
+                            subPage == "artStudio" -> subPage = "float"
                             subPage != "main" -> subPage = "main"
                             else -> onBackClick()
                         }
@@ -617,7 +619,7 @@ fun SettingsScreen(
         }
         // ── 二级页：悬浮窗（反馈轮9，参考 trime 悬浮窗） ──
         if (subPage == "artStudio") {
-            FloatStudio(padding)
+            FloatStudio(padding) { subPage = "float" }
             return@Scaffold
         }
         if (subPage == "float") {
@@ -630,6 +632,13 @@ fun SettingsScreen(
                 contentPadding = PaddingValues(vertical = 8.dp),
             ) {
                 // 轮19.141：**三张卡由函数内部产出** ✓ 外层不要再包 Card ✗（卡套卡 ✗）
+            item {
+                Card(colors = plainCardColors) {
+                    KsuItem(icon = OimeIcons.pip, title = "图片悬浮窗",
+                        subtitle = "实时预览 · 背景图库 · 文字位置 · 延迟关闭",
+                        onClick = { subPage = "artStudio" })
+                }
+            }
                 item { FloatingWindowSettings() }
                 // 轮19.142：嵌入式**单独一个方块** ✓（与悬浮窗卡并列 ✓ 中间 12dp 分隔 ✓）
                 item { FloatEmbedCard() }
@@ -1046,13 +1055,6 @@ fun SettingsScreen(
                         subtitle = "编码预览悬浮窗 · 嵌入模式 · 样式",
                         onClick = { subPage = "float" },
                     )
-                }
-            }
-            item {
-                Card(colors = plainCardColors) {
-                    KsuItem(icon = OimeIcons.pip, title = "图片悬浮窗",
-                        subtitle = "实时预览 · 背景图库 · 文字位置 · 延迟关闭",
-                        onClick = { subPage = "artStudio" })
                 }
             }
             // 轮19.114：手写输入入口（模型由用户自行下载 ✓，放 models/handwriting/ ✓）
@@ -2474,7 +2476,7 @@ private fun ColorRow(label: String, color: Int, onClick: () -> Unit) {
 
 /** 轮19.30：调色板 + 十六进制 + 透明度 的取色弹窗。 */
 @Composable
-private fun ColorPickerDialog(
+internal fun ColorPickerDialog(
     title: String,
     initial: Int,
     onDismiss: () -> Unit,
@@ -2519,8 +2521,8 @@ private fun ColorPickerDialog(
                     value = hex,
                     onValueChange = { txt ->
                         hex = txt.filter { it.isLetterOrDigit() }.take(8).uppercase()
-                        if (hex.length == 8) {
-                            hex.toLongOrNull(16)?.let { argb = it.toInt() }
+                        if (hex.length == 6 || hex.length == 8) {
+                            hex.toLongOrNull(16)?.let { argb = if (hex.length == 6) it.toInt() or 0xff000000.toInt() else it.toInt() }
                         }
                     },
                     label = { Text("十六进制（AARRGGBB，前两位是透明度）") },
