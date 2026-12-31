@@ -945,93 +945,9 @@ fun AzimeKeyboardScreen(
                 if (active && image != null) androidx.compose.runtime.SideEffect { lastOffset = placed }
                 Popup(alignment = Alignment.TopStart, offset = placed) {
                     Box(Modifier.onGloballyPositioned { floatH = it.size.height }) {
-                    if (image != null) androidx.compose.foundation.Image(bitmap = image, contentDescription = null,
-                        modifier = Modifier.size(width, height), alpha = if (custom) bgAlpha else 1f)
-                    if (active) {
-                        val label: @Composable () -> Unit = {
-                            Text(
-                                text = state.preedit,
-                                fontSize = pSp.sp,
-                                lineHeight = (pSp * 1.16f).sp,
-                                color = if (image != null) Color.DarkGray else c.subText,
-                                maxLines = 1,
-                            )
-                        }
-                        val items: @Composable () -> Unit = {
-                            if (showCandidates.isNotEmpty()) {
-                                // 轮19.34：横向/竖向可调；**首选加强调色底**（原色模式下文字用 on-accent）
-                                @Composable
-                                fun CandItem(i: Int, text: String) {
-                                    val emphasize = i == 0 && firstAccent
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = if (emphasize) {
-                                            Modifier
-                                                .background(c.accentKeyBg, RoundedCornerShape(6.dp))
-                                                .padding(horizontal = 6.dp, vertical = if (image == null || vertical) 2.dp else 0.dp)
-                                        } else {
-                                            Modifier
-                                        },
-                                    ) {
-                                        if (i < 9) {
-                                            Text(
-                                                "${i + 1} ",
-                                                fontSize = (fSp * 0.62f).sp,
-                                                color = if (emphasize) c.accentKeyText.copy(alpha = 0.85f) else if (image != null) Color.DarkGray else c.subText,
-                                            )
-                                        }
-                                        Text(
-                                            text,
-                                            fontSize = fSp.sp,
-                                            color = if (emphasize) c.accentKeyText else if (image != null) Color.Black else c.text,
-                                            maxLines = 1,
-                                        )
-                                    }
-                                }
-                                if (vertical) {
-                                    // 轮19.55：竖向可反向（反向 = 第 1 个候选在最下）
-                                    val vReverse = KeyboardManager.floatVerticalReverse()
-                                    Column {
-                                        // 正向：1 在最上；反向：1 在最下（越靠后越靠上），序号始终按真实候选号
-                                        val order = if (vReverse) showCandidates.indices.reversed().toList()
-                                        else showCandidates.indices.toList()
-                                        order.forEachIndexed { pos, i ->
-                                            if (pos > 0) Spacer(Modifier.height(3.dp))
-                                            CandItem(i, showCandidates[i].text)
-                                        }
-                                    }
-                                } else {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        showCandidates.forEachIndexed { i, cand ->
-                                            if (i > 0) Spacer(Modifier.width(10.dp))
-                                            CandItem(i, cand.text)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        if (image != null && !vertical) {
-                            val band = height * 0.19f
-                            val top = height * (KeyboardManager.artTop(name) / 100f)
-                            Box(Modifier.size(width, height).padding(top = minOf(top, height - band))) {
-                                Row(Modifier.fillMaxWidth().height(band).padding(horizontal = 8.dp)
-                                    .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-                                    verticalAlignment = Alignment.CenterVertically) {
-                                    label()
-                                    if (showCandidates.isNotEmpty()) Spacer(Modifier.width(8.dp))
-                                    items()
-                                }
-                            }
-                        } else {
-                            Column(modifier = (if (image == null) Modifier.background(floatBg, RoundedCornerShape(10.dp))
-                                else Modifier.widthIn(max = width).padding(top = height * (KeyboardManager.artTop(name) / 100f))
-                                    .background(Color.White.copy(alpha = 0.78f), RoundedCornerShape(8.dp)))
-                                .padding(horizontal = 12.dp, vertical = 7.dp)) {
-                                label()
-                                items()
-                            }
-                        }
-                    }
+                        FloatLayout(image, width, height, active, state.preedit, showCandidates.map { it.text },
+                            KeyboardManager.artTop(name), KeyboardManager.artLeft(name), vertical, firstAccent,
+                            fSp, c, custom, bgAlpha, floatBg)
                     }
                 }
                 }
@@ -4573,6 +4489,103 @@ private fun AiToolbarKey(c: KeyboardColors, onAction: (KeyAction) -> Unit) {
                 }
             }
             AiMenuItem("关闭", false, c) { ai.turnOff(); open = false }
+        }
+    }
+}
+
+@Composable
+internal fun FloatLayout(image: androidx.compose.ui.graphics.ImageBitmap?, width: androidx.compose.ui.unit.Dp,
+    height: androidx.compose.ui.unit.Dp, active: Boolean, code: String, showCandidates: List<String>,
+    topPct: Int, leftPct: Int, vertical: Boolean, firstAccent: Boolean, fSp: Float,
+    c: KeyboardColors, custom: Boolean, bgAlpha: Float, floatBg: Color) {
+    val pSp = fSp * 0.7f
+    Box {
+        if (image != null) androidx.compose.foundation.Image(bitmap = image, contentDescription = null,
+            modifier = Modifier.size(width, height), alpha = if (custom) bgAlpha else 1f)
+        if (active) {
+            val label: @Composable () -> Unit = {
+                Text(
+                    text = code,
+                    fontSize = pSp.sp,
+                    lineHeight = (pSp * 1.16f).sp,
+                    color = if (image != null) Color.DarkGray else c.subText,
+                    maxLines = 1,
+                )
+            }
+            val items: @Composable () -> Unit = {
+                if (showCandidates.isNotEmpty()) {
+                    // 轮19.34：横向/竖向可调；**首选加强调色底**（原色模式下文字用 on-accent）
+                    @Composable
+                    fun CandItem(i: Int, text: String) {
+                        val emphasize = i == 0 && firstAccent
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = if (emphasize) {
+                                Modifier
+                                    .background(c.accentKeyBg, RoundedCornerShape(6.dp))
+                                    .padding(horizontal = 6.dp, vertical = if (image == null || vertical) 2.dp else 0.dp)
+                            } else {
+                                Modifier
+                            },
+                        ) {
+                            if (i < 9) {
+                                Text(
+                                    "${i + 1} ",
+                                    fontSize = (fSp * 0.62f).sp,
+                                    color = if (emphasize) c.accentKeyText.copy(alpha = 0.85f) else if (image != null) Color.DarkGray else c.subText,
+                                )
+                            }
+                            Text(
+                                text,
+                                fontSize = fSp.sp,
+                                color = if (emphasize) c.accentKeyText else if (image != null) Color.Black else c.text,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (vertical) {
+                        // 轮19.55：竖向可反向（反向 = 第 1 个候选在最下）
+                        val vReverse = KeyboardManager.floatVerticalReverse()
+                        Column {
+                            // 正向：1 在最上；反向：1 在最下（越靠后越靠上），序号始终按真实候选号
+                            val order = if (vReverse) showCandidates.indices.reversed().toList()
+                            else showCandidates.indices.toList()
+                            order.forEachIndexed { pos, i ->
+                                if (pos > 0) Spacer(Modifier.height(3.dp))
+                                CandItem(i, showCandidates[i])
+                            }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            showCandidates.forEachIndexed { i, cand ->
+                                if (i > 0) Spacer(Modifier.width(10.dp))
+                                CandItem(i, cand)
+                            }
+                        }
+                    }
+                }
+            }
+            if (image != null && !vertical) {
+                val band = height * minOf(0.19f, (100 - topPct) / 100f)
+                val top = height * (topPct / 100f)
+                Box(Modifier.size(width, height).padding(top = top)) {
+                    Row(Modifier.fillMaxWidth().height(band).padding(start = width * (leftPct / 100f))
+                        .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        label()
+                        if (showCandidates.isNotEmpty()) Spacer(Modifier.width(8.dp))
+                        items()
+                    }
+                }
+            } else {
+                Column(modifier = (if (image == null) Modifier.background(floatBg, RoundedCornerShape(10.dp))
+                    else Modifier.widthIn(max = width).padding(start = width * (leftPct / 100f), top = height * (topPct / 100f))
+                        .background(Color.White.copy(alpha = 0.78f), RoundedCornerShape(8.dp)))
+                    .padding(horizontal = 12.dp, vertical = 7.dp)) {
+                    label()
+                    items()
+                }
+            }
         }
     }
 }

@@ -517,6 +517,10 @@ object KeyboardManager {
     }
 
     /** 悬浮窗背景不透明度（0-100），默认 92。 */
+    fun lastArt() = prefs.getString("last_float_png", "明日香.png") ?: "明日香.png"
+    fun artLeft(name: String) = prefs.getInt("float_left_$name", 2).coerceIn(0,80)
+    fun setArtLeft(name: String, v: Int) { prefs.edit().putInt("float_left_$name", v).apply() }
+    fun saveArtChoice(name: String) { prefs.edit().putString("last_float_png", name).apply() }
     fun artName() = prefs.getString("float_art_png", "").orEmpty()
     fun artDelay() = prefs.getInt("float_art_delay", 600).coerceIn(0,2000)
     fun artTop(name: String) = prefs.getInt("float_art_top_$name", com.azime.input.ui.keyboard.FloatArt.top(name)).coerceIn(0,90)
@@ -830,7 +834,7 @@ object KeyboardManager {
             "x${com.azime.input.core.theme.KeyboardTheme.funcBgColor(false)}" +
             "x${com.azime.input.core.theme.KeyboardTheme.funcBgColor(true)}" +
             "x${floatKbdX()}x${floatKbdY()}" +
-            "x${floatEnabled()}x${floatMode()}x${floatXDp()}x${floatYDp()}x${floatTextSp()}x${floatBgAlpha()}x${artName()}x${artDelay()}x${artTop(artName())}" +
+            "x${floatEnabled()}x${floatMode()}x${floatXDp()}x${floatYDp()}x${floatTextSp()}x${floatBgAlpha()}x${artName()}x${artDelay()}x${artTop(artName())}x${artLeft(artName())}" +
             "x${bubbleXDp()}x${bubbleYExtraDp()}" +
             "x${com.azime.input.core.theme.KeyboardTheme.mode()}" +
             "x${com.azime.input.core.font.FontManager.rev()}"

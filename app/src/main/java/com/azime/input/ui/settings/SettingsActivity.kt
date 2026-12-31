@@ -1,5 +1,4 @@
 package com.azime.input.ui.settings
-import com.azime.input.ui.keyboard.FloatArt
 
 import android.app.Activity
 import android.content.Intent
@@ -299,6 +298,7 @@ fun SettingsScreen(
         "schemas" to "输入方案",
         "keyboard" to "键盘",
         "theme" to "主题与配色",
+        "artStudio" to "图片悬浮窗",
         "float" to "悬浮窗及嵌入式",
         "handwriting" to "语音手写管理",
         "ai" to "AI",
@@ -616,6 +616,10 @@ fun SettingsScreen(
             return@Scaffold
         }
         // ── 二级页：悬浮窗（反馈轮9，参考 trime 悬浮窗） ──
+        if (subPage == "artStudio") {
+            FloatStudio(padding)
+            return@Scaffold
+        }
         if (subPage == "float") {
             LazyColumn(
                 modifier = Modifier
@@ -1042,6 +1046,13 @@ fun SettingsScreen(
                         subtitle = "编码预览悬浮窗 · 嵌入模式 · 样式",
                         onClick = { subPage = "float" },
                     )
+                }
+            }
+            item {
+                Card(colors = plainCardColors) {
+                    KsuItem(icon = OimeIcons.pip, title = "图片悬浮窗",
+                        subtitle = "实时预览 · 背景图库 · 文字位置 · 延迟关闭",
+                        onClick = { subPage = "artStudio" })
                 }
             }
             // 轮19.114：手写输入入口（模型由用户自行下载 ✓，放 models/handwriting/ ✓）
@@ -1721,7 +1732,7 @@ private fun KeyHeightSliders() {
  * 反馈轮10：自绘实现（pointerInput），不依赖 material3 Slider 的 thumb/track slot API。
  */
 @Composable
-private fun XimeSlider(
+internal fun XimeSlider(
     title: String,
     valueText: String,
     value: Float,
@@ -1905,41 +1916,6 @@ private fun FloatingWindowSettings() {
         SettingSwitchRow("启用悬浮窗（输入时显示编码）", enabled) {
             enabled = it
             km.setFloatEnabled(it)
-        }
-        var art by remember { mutableStateOf(km.artName()) }
-        var hold by remember { mutableStateOf(km.artDelay()) }
-        SettingSwitchRow("使用悬浮窗图片", art.isNotEmpty()) { on ->
-            art = if (on) "明日香.png" else ""
-            km.setArt(art)
-        }
-        if (art.isNotEmpty()) {
-            val names by androidx.compose.runtime.produceState(initialValue = emptyList<String>()) {
-                value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { FloatArt.names() }
-            }
-            val preview = FloatArt.load(art)
-            if (preview != null) {
-                androidx.compose.foundation.Image(bitmap = preview, contentDescription = art,
-                    modifier = Modifier.fillMaxWidth().height(128.dp))
-            } else Text("读取图片中；若无图请检查 Documents/Oime/images/悬浮窗 和存储权限。无图时使用原样式。")
-            Text("当前：$art")
-            names.chunked(2).forEach { pair ->
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    pair.forEach { name ->
-                        OimeChip(selected = art == name, onClick = { art = name; km.setArt(name) },
-                            label = { Text(name.substringBeforeLast('.')) })
-                    }
-                }
-            }
-            var top by remember(art) { mutableStateOf(km.artTop(art)) }
-            androidx.compose.runtime.key(art) {
-                XimeSlider("文字顶部位置（按图保存）", "$top%", top.toFloat(), 0f..90f) {
-                    top = it.toInt(); km.setArtTop(art,top)
-                }
-            }
-            XimeSlider("图片延迟关闭", if (hold == 0) "立即" else "$hold ms", hold.toFloat(), 0f..2000f) {
-                hold = ((it + 25f) / 50).toInt() * 50; km.setArtDelay(hold)
-            }
-            Text("上屏后立即清除文字，只保留图片。收键盘或切换输入框立即关闭。", style = MaterialTheme.typography.bodySmall)
         }
         // 轮19.142：开关与样式**同属一张卡** ✓（用户要求 ✓）中间用细分隔线分区 ✓
         Spacer(Modifier.height(12.dp))
@@ -2175,7 +2151,7 @@ private fun VibrationSettings() {
 }
 
 @Composable
-private fun SettingSwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SettingSwitchRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
