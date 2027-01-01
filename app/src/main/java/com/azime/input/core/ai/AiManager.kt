@@ -100,7 +100,7 @@ object AiManager {
         val link=AiLinks.resolve(context,role) ?: return Result(false,"","请先配置 AI 连接")
         return request(link,system,user,imageBase64)
     }
-    internal fun request(cfg:Link,system:String,user:String,imageBase64:String?=null):Result {
+    internal fun request(cfg:Link,system:String,user:String,imageBase64:String?=null,turns:List<Pair<String,String>> = emptyList()):Result {
         if(!cfg.ready())return Result(false,"","请检查 AI 连接地址、Key 和模型 ID")
         val model=cfg.model
         val url=AiLinks.root(cfg.url)+"/chat/completions"
@@ -123,7 +123,12 @@ object AiManager {
                 put("temperature", 0.3)
                 put("messages", JSONArray()
                     .put(JSONObject().put("role", "system").put("content", system))
-                    .put(userContent))
+                    .apply {
+                        for((question,answer) in turns){
+                            put(JSONObject().put("role","user").put("content",question))
+                            put(JSONObject().put("role","assistant").put("content",answer))
+                        }
+                    }.put(userContent))
             }
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
                 instanceFollowRedirects=false

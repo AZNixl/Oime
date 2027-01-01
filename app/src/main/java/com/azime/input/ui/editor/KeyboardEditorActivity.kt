@@ -452,7 +452,7 @@ private fun GridEditorScreen(initial: KeyboardLayout, onDone: (KeyboardLayout?) 
                 val baseH = if (displayMode == 2) 30.dp else 52.dp
                 rows.forEachIndexed { r, keys ->
                     // 行高 = 基准行高 × 行内最大 height 系数
-                    val rowH = baseH * (keys.maxOfOrNull { it.height.coerceIn(0.5f, 2f) } ?: 1f)
+                    val rowH = baseH * (keys.maxOfOrNull { if(it.code=="spacer") 0f else it.height.coerceIn(0.5f, 2f) }?.takeIf{it>0f} ?: 1f)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

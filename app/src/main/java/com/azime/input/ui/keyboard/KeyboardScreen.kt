@@ -859,7 +859,7 @@ fun AzimeKeyboardScreen(
                 ) {
                     for (row in layout.rows) {
                         // 行高 = 标准键高 × 行内最大 height 系数（编辑器可调）
-                        val rowH = keyH * (row.keys.maxOfOrNull { it.height.coerceIn(0.5f, 2f) } ?: 1f)
+                        val rowH = keyH * com.azime.input.core.workshop.RowSizing.factor(row)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
