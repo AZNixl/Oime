@@ -52,8 +52,8 @@ import kotlin.math.roundToInt
     val names by produceState(initialValue=emptyList<String>()){value=withContext(Dispatchers.IO){FloatArt.names()}}
     val image=FloatArt.load(name)
     val density=LocalDensity.current
-    val words=listOf("可","可以","可是","可能","可用","可见","可好","可否","可惜")
-    val notes=listOf("丁口","kě yǐ","kě shì","kě néng")
+    val words=StudioSample.words
+    val notes=StudioSample.notes
     var run by remember {mutableStateOf(0)}
     var phase by remember {mutableStateOf(0)}
     LaunchedEffect(run,name){if(run>0){phase=1;delay(s["wait"].toLong());phase=2;delay(500);phase=0}}
@@ -83,7 +83,7 @@ import kotlin.math.roundToInt
                                 }
                             }){
                                 if(phase!=2) Image(image,null,Modifier.size(w,h),alpha=s["alpha"]/100f)
-                                if(phase==0) ArtLine(s,"z",words.take(s.count(words.size)),notes,w,h,true,null)
+                                if(phase==0) ArtLine(s,StudioSample.code,words.take(s.count(words.size)),notes,w,h,true,null)
                             }
                         }
                     }
@@ -128,4 +128,10 @@ import kotlin.math.roundToInt
             }
         }
     }
+}
+
+internal object StudioSample {
+    const val code="z"
+    val words=listOf("可","可以","可是","可能","可用","可见","可好","可否","可惜")
+    val notes=listOf("丁口","kě yǐ","kě shì","kě néng")
 }

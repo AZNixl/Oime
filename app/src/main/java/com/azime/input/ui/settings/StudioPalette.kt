@@ -46,7 +46,8 @@ private fun Modifier.trackColor(set:(Float,Float)->Unit) = pointerInput(Unit) {
         else -> emptyMap()
     }
     val sample=ArtStyle(style.file,style.land,style.values+changes)
-    val words=listOf("中","文","兔");val hints=listOf("zhōng","wén","tù")
+    val words=StudioSample.words.take(sample.count(StudioSample.words.size))
+    val hints=StudioSample.notes
     if(image!=null) BoxWithConstraints(Modifier.fillMaxWidth().height(92.dp),contentAlignment=Alignment.Center){
         val sw=if(style.land) maxOf(config.screenWidthDp,config.screenHeightDp) else minOf(config.screenWidthDp,config.screenHeightDp)
         val sh=if(style.land) minOf(config.screenWidthDp,config.screenHeightDp) else maxOf(config.screenWidthDp,config.screenHeightDp)
@@ -56,12 +57,12 @@ private fun Modifier.trackColor(set:(Float,Float)->Unit) = pointerInput(Unit) {
         CompositionLocalProvider(LocalDensity provides Density(density.density*ratio,density.fontScale)){
             Box(Modifier.size(w,h)){
                 Image(image,null,Modifier.fillMaxSize(),alpha=style["alpha"]/100f)
-                ArtLine(sample,"z",words,hints,w,h,true,null)
+                ArtLine(sample,StudioSample.code,words,hints,w,h,true,null)
             }
         }
     }
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).horizontalScroll(rememberScrollState()).padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
-        listOf("输","入","法").forEachIndexed{i,t->ArtWord(sample,i,t,listOf("shū","rù","fǎ")[i])}
+        StudioSample.words.take(3).forEachIndexed{i,t->ArtWord(sample,i,t,hints[i])}
     }
 }
 
