@@ -838,7 +838,7 @@ fun AzimeKeyboardScreen(
                     val base = KeyboardManager.layoutFor(state.page) ?: KeyboardManager.mainLayout()
                     // 轮19.157：英文模式下主键盘一律用 **26 键**（九宫格 / 十四键无英文形态 ✓，
                     // 用户要求"英文输入切换到 26 键英文键盘" ✓；切回中文自动恢复 ✓）
-                    if (state.page == "main" && state.asciiMode && KeyboardManager.activeMainName() != "qwerty" && !KeyboardManager.isWorkshop()) {
+                    if (state.page == "main" && state.asciiMode && KeyboardManager.activeMainName() != "qwerty" && (!KeyboardManager.isWorkshop() || com.azime.input.core.workshop.Patch.compact(base))) {
                         KeyboardManager.loadLayout("qwerty") ?: base
                     } else base
                 }

@@ -980,7 +980,7 @@ object KeyboardManager {
         bumpLayoutRev()   // 轮19.54：切主布局即热重载
     }
 
-    fun isWorkshop() = activeMain.startsWith("AI26_") && prefs.contains("base_$activeMain")
+    fun isWorkshop() = (activeMain.startsWith("AI26_") || activeMain.startsWith("AIKeys_")) && prefs.contains("base_$activeMain")
     fun workshopColors(name:String):Map<String,String> = (prefs.getStringSet("ws_palette_$name",null) ?: setOf("key","function","accent")).mapNotNull { k->
         prefs.getString("ws_${name}_$k",null)?.let { k to it }
     }.toMap()
@@ -992,7 +992,7 @@ object KeyboardManager {
     }
     internal fun installWorkshop(base:KeyboardLayout,d:com.azime.input.core.workshop.Draft) = synchronized(lock) {
         require(mainLayout()==base && activeMain==base.name){"原布局已变化，请重新进入"}
-        val name="AI26_"+System.currentTimeMillis()
+        val name="AIKeys_"+System.currentTimeMillis()
         val file=layoutFile(name);require(!file.exists() && name !in customs)
         val saved=d.layout.copy(name=name);val tmp=File(dir,"$name.tmp")
         try {

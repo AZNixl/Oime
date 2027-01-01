@@ -74,11 +74,16 @@ import kotlinx.coroutines.*
         }
         Text(if(checkpoint==0L)"未设还原点 · 建议测试前保存" else "还原点："+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(checkpoint)),style=MaterialTheme.typography.bodySmall)
         Text("${base.name}  /  ${if(before)"应用前" else "草稿 $index"}",style=MaterialTheme.typography.titleMedium)
-        if(valid) DraftView(if(before)origin else draft) else Text("需以 26 键及支持的扩展键为基础。请先在键盘编辑器切换到 26 键。")
+        if(valid){
+            val shown=if(before)origin else draft
+            DraftView(shown)
+            Text(Patch.mapping(shown.layout),style=MaterialTheme.typography.bodySmall)
+        }else Text("当前布局含未知或重复发码，暂不能作为基底。请先切换到内置字母键盘，再发送目标配置。")
         Row(Modifier.horizontalScroll(rememberScrollState())){
             TextButton(onClick={before=!before}){Text(if(before)"看草稿" else "看原版")}
             TextButton(enabled=!busy && index>0,onClick={index--;before=false;note=history[index].report}){Text("撤销")}
             TextButton(enabled=!busy && index<history.lastIndex,onClick={index++;before=false;note=history[index].report}){Text("重做")}
+            TextButton(enabled=!busy && valid,onClick={accept(Patch.compactDemo)}){Text("17 键示例")}
             TextButton(enabled=!busy && valid,onClick={accept(Patch.spaceDemo)}){Text("空格长按切中英")}
             TextButton(enabled=!busy && valid,onClick={accept(Patch.demo)}){Text("离线示例：QP 下移")}
         }
@@ -96,7 +101,7 @@ import kotlinx.coroutines.*
             TextButton(enabled=!busy,onClick={ref=""}){Text("清空附件")}
             TextButton(enabled=!busy,onClick=settings){Text("AI 设置")}
         }
-        Text("$channel · ${model.ifBlank{"默认模型"}}\n支持 26 键扩展、数字行、功能键手势、键帽、气泡、单键配色与全局键盘参数。未应用草稿离开即丢弃。",style=MaterialTheme.typography.bodySmall)
+        Text("$channel · ${model.ifBlank{"默认模型"}}\n支持自由增删字母键、合并键帽与单码映射、数字行、功能键手势、键帽、气泡、单键配色与全局键盘参数。未应用草稿离开即丢弃。",style=MaterialTheme.typography.bodySmall)
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Button(enabled=!busy && valid && (instruction.isNotBlank()||ref.isNotBlank()),onClick={if(link?.ready()!=true)note="请先配置 AI 服务商与模型" else dialog="发送"}){Text("发送给 AI")}
@@ -113,7 +118,7 @@ import kotlinx.coroutines.*
             Column(Modifier.verticalScroll(rememberScrollState())){
                 if(op=="发送"){Text("下方内容和固定补丁协议将发送给模型。请检查并移除个人信息、密钥与私人短语。会附带下列历史对话；附件原文只在参考框非空时发送。追问期间保留参考框，可手动清空。")
                     turns.forEach{(q,a)->Text("我：$q\n工坊：$a",fontSize=13.sp)}
-                    Text(payload,fontSize=13.sp)} else if(op=="应用"){Text("保留原布局，另存为 AI26 副本。可在工坊恢复。")
+                    Text(payload,fontSize=13.sp)} else if(op=="应用"){Text("保留原布局，另存为独立副本。可在工坊恢复。\n${Patch.mapping(draft.layout)}")
                     history.drop(1).take(index).forEach{Text(it.report)}}else if(op=="保存还原点")Text("保存当前生效的主键盘、工坊配色及可编辑键盘参数，覆盖旧还原点。不保存草稿、API、词库或输入内容。")
                 else if(op=="还原")Text("恢复保存时的键盘和参数并清空草稿。已生成的副本不会被删除。")
                 else Text("撤销上次布局和全局键盘参数。当前副本仍保留。")
