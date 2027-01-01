@@ -89,7 +89,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun importSchema(action: () -> Result<String>) {
         lifecycleScope.launch {
             action().onSuccess { name ->
-                RimeManager.deployImportedSchemas(applicationContext)
+                // 导入的新组尚未激活，避免重载无关的当前组。
                 // 轮13：导入即创建方案组（Documents/Oime/schemas/<名>/），不自动切换
                 Toast.makeText(this@SettingsActivity, "已导入方案组「$name」，在方案组列表点击即可切换使用", Toast.LENGTH_SHORT).show()
             }.onFailure { e ->
@@ -357,11 +357,9 @@ fun SettingsScreen(
                                     .clickable(enabled = !deploying) {
                                         deploying = true
                                         scope.launch {
-                                            runCatching {
-                                                com.azime.input.core.rime.RimeManager.deployImportedSchemas(context.applicationContext)
-                                            }
-                                            deploying = false
-                                            Toast.makeText(context, "部署完成", Toast.LENGTH_SHORT).show()
+                                            val ok=try { RimeManager.deployImportedSchemas(context.applicationContext) } finally { deploying=false }
+                                            schemaRefreshRev++
+                                            Toast.makeText(context, if(ok) "部署完成，方案已重新加载" else "部署或重新加载失败，请检查方案与日志", Toast.LENGTH_LONG).show()
                                         }
                                     },
                             )

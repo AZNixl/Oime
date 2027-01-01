@@ -177,7 +177,7 @@ class RimeEngine {
         }
     }
 
-    private var isInitialized = false
+    @Volatile private var isInitialized = false
     private val initLock = Any()
     @Volatile
     private var userDataDir: String = ""
@@ -213,7 +213,7 @@ class RimeEngine {
         deploymentCallback?.invoke(isDeploying, message)
     }
 
-    fun initialize(userDataDir: String, sharedDataDir: String) {
+    fun initialize(userDataDir: String, sharedDataDir: String) = locked {
         if (!isInitialized) {
             synchronized(initLock) {
                 if (!isInitialized) {
@@ -246,11 +246,11 @@ class RimeEngine {
         if (!isInitialized) return false
 
         // Quick check without lock — native calls are thread-safe reads
-        if (nativeHasSession() && getAvailableSchemas().isNotEmpty()) return true
+        if (tryLocked(false){nativeHasSession() && !nativeIsMaintaining() && getAvailableSchemas().isNotEmpty()}) return true
 
         // 等待编译完成（不持有 rimeLock，避免阻塞主线程 UI 操作）
         var waited = 0L
-        while (nativeIsMaintaining() && waited < timeoutMs) {
+        while (isMaintaining() && waited < timeoutMs) {
             try {
                 Thread.sleep(1000)
             } catch (_: InterruptedException) {
@@ -281,17 +281,17 @@ class RimeEngine {
     }
 
     fun isMaintaining(): Boolean {
-        return nativeIsMaintaining()
+        return tryLocked(true){nativeIsMaintaining()}
     }
 
     /** 引擎是否繁忙（维护中或 rimeLock 被占用）：非阻塞探测，供 UI 立即反馈使用。 */
     fun isEngineBusy(): Boolean {
-        return nativeIsMaintaining() || rimeLock.isLocked
+        return rimeLock.isLocked || isMaintaining()
     }
 
     fun getCurrentSchema(): String {
-        if (!nativeHasSession()) return ""
         return tryLocked("") {
+            if (!nativeHasSession()) return@tryLocked ""
             nativeGetCurrentSchema() ?: ""
         }
     }
@@ -404,9 +404,8 @@ class RimeEngine {
     }
 
     fun clearComposition() {
-        if (!nativeHasSession()) return
         tryLocked(Unit) {
-            nativeClearComposition()
+            if (nativeHasSession()) nativeClearComposition()
         }
     }
 
@@ -445,18 +444,16 @@ class RimeEngine {
     }
 
     fun setOption(option: String, value: Boolean) {
-        if (!nativeHasSession()) return
-        nativeSetOption(option, value)
+        tryLocked(Unit){if(nativeHasSession()) nativeSetOption(option,value)}
     }
 
     fun getOption(option: String): Boolean {
-        if (!nativeHasSession()) return false
-        return nativeGetOption(option)
+        return tryLocked(false){nativeHasSession() && nativeGetOption(option)}
     }
 
     fun setPageSize(schemaId: String, pageSize: Int) {
         if (!isInitialized) return
-        nativeSetPageSize(schemaId, pageSize)
+        tryLocked(Unit){nativeSetPageSize(schemaId, pageSize)}
     }
 
     fun switchSchema(schemaId: String): Boolean {
@@ -481,6 +478,31 @@ class RimeEngine {
         }
     }
 
+    /** Blocking IO worker only. Never hold a thread-owned lock across a coroutine suspension.
+     * Do not use nativeDeploy: that path removes installation.yaml. */
+    fun maintainAndReload(user:String, shared:String, preferred:String?):Boolean = locked {
+        if(!isInitialized || userDataDir!=user || nativeIsMaintaining()) return@locked false
+        val previous=if(nativeHasSession()) nativeGetCurrentSchema().orEmpty() else ""
+        val ascii=if(previous.isNotEmpty()) nativeGetOption("ascii_mode") else null
+        ensureT9SchemaPatchesForDeployedSchemas(user)
+        if(!nativeStartMaintenance(true)) return@locked false
+        val deadline=android.os.SystemClock.elapsedRealtime()+180000L
+        while(nativeIsMaintaining()){
+            if(android.os.SystemClock.elapsedRealtime()>=deadline){Log.e(TAG,"Maintenance timeout");return@locked false}
+            android.os.SystemClock.sleep(100L)
+        }
+        // Drop old session and plugin instances after maintenance; reload from the same group.
+        destroy()
+        initialize(user,shared)
+        if(!isInitialized || nativeIsMaintaining() || !nativeCreateSession() || !nativeHasSession()) return@locked false
+        val schemas=nativeGetAvailableSchemas().orEmpty()
+        if(schemas.isEmpty()) return@locked false
+        val target=previous.takeIf{it in schemas} ?: preferred?.takeIf{it in schemas}
+            ?: nativeGetCurrentSchema()?.takeIf{it in schemas} ?: schemas.first()
+        if(nativeGetCurrentSchema()!=target && !nativeSwitchSchema(target)) return@locked false
+        if(ascii!=null) nativeSetOption("ascii_mode",ascii)
+        nativeHasSession() && nativeGetCurrentSchema()==target
+    }
     fun deploy(): Boolean {
         if (!isInitialized) return false
         locked {
@@ -578,25 +600,25 @@ class RimeEngine {
     /** 读取 user.yaml 用户状态字符串（如 var/previously_selected_schema）。 */
     fun getUserConfigString(key: String): String? {
         if (!isInitialized) return null
-        return nativeGetUserConfigString(key)
+        return tryLocked(null){nativeGetUserConfigString(key)}
     }
 
     /** 读取 user.yaml 用户状态布尔值（如 var/option/ascii_mode）。 */
     fun getUserConfigBool(key: String): Boolean {
         if (!isInitialized) return false
-        return nativeGetUserConfigBool(key)
+        return tryLocked(false){nativeGetUserConfigBool(key)}
     }
 
     /** 写 user.yaml 用户状态字符串（auto_save，自动落盘）。 */
     fun setUserConfigString(key: String, value: String) {
         if (!isInitialized) return
-        nativeSetUserConfigString(key, value)
+        tryLocked(Unit){nativeSetUserConfigString(key, value)}
     }
 
     /** 写 user.yaml 用户状态布尔值（auto_save，自动落盘）。 */
     fun setUserConfigBool(key: String, value: Boolean) {
         if (!isInitialized) return
-        nativeSetUserConfigBool(key, value)
+        tryLocked(Unit){nativeSetUserConfigBool(key, value)}
     }
 
     /** 运行时切换 JNI verbose 日志（仅 Debug 构建生效，Release 为空操作）。 */

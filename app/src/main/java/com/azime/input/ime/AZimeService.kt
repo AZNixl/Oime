@@ -920,7 +920,15 @@ class AZimeService : InputMethodService() {
         }
     }
 
+    fun afterDeploy(){
+        schemasDirty=true
+        scope.launch {
+            uiState.update{it.copy(showCandidatePanel=false,showSchemaPanel=false,candidates=emptyList(),preedit="",schemas=emptyList())}
+            refreshState()
+        }
+    }
     private fun onKeyAction(action: KeyAction) {
+        if(RimeManager.isRedeploying() && action!=KeyAction.HideKeyboard){return}
         val actionTarget=if(action is KeyAction.Joystick || action is KeyAction.AiCancel) currentInputConnection else null
         val queued = if (action is KeyAction.CharKey) System.nanoTime() else 0L
         if (queued != 0L && android.os.Looper.myLooper() == android.os.Looper.getMainLooper() && measuredView != null) {
@@ -1184,10 +1192,9 @@ class AZimeService : InputMethodService() {
                 KeyAction.Deploy -> {
                     // 重新部署方案（○ 菜单 / 方案设置页）
                     uiState.update { it.copy(statusMessage = "正在重新部署方案…") }
-                    runCatching { RimeManager.deployImportedSchemas(applicationContext) }
-                    schemasDirty = true // 轮19.7：方案列表可能变化，下次 refreshState 重拉
-                    uiState.update { it.copy(statusMessage = "") }
-                    refreshState()
+                    toast("部署中，请稍候再输入")
+                    val ok=RimeManager.deployImportedSchemas(applicationContext)
+                    toast(if(ok) "部署完成，方案已重新加载" else "部署或重新加载失败，请检查方案与日志")
                 }
                 KeyAction.ToggleThemeMode -> {
                     // 反馈轮12：O 菜单亮暗切换——跟随系统时按当前实际状态取反，

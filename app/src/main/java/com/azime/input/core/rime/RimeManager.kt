@@ -56,7 +56,7 @@ object RimeManager {
     private val engineOk: Boolean get() = com.kingzcheung.xime.rime.RimeEngine.libLoaded
 
     suspend fun ensureReady(context: Context): Boolean = withContext(Dispatchers.IO) {
-        if (!engineOk) return@withContext false
+        if (!engineOk || isRedeploying()) return@withContext false
         val sharedDir = sharedDirOf(context)
         // 轮18（trime2 架构）：userDataDir = 当前组目录，方案/lua/models 原样加载，零拷贝
         val userDir = userDirForGroup(context, currentGroupId(context))
@@ -97,6 +97,7 @@ object RimeManager {
      * 不主动 destroy 时词典/模型会一直挂在 native 内存里。
      */
     fun releaseAll() {
+        if(isRedeploying()) return
         runCatching { RimeEngine.getInstance().destroy() }
         sessionReady = false
         clearDisplayNameCache()
@@ -106,7 +107,11 @@ object RimeManager {
         engineOk && RimeEngine.isInitialized() && RimeEngine.getInstance().getAvailableSchemas().isNotEmpty()
 
     /** 部署完成、可建会话。首次运行会触发词典编译，可能耗时数十秒。 */
-    fun ensureSession(): Boolean = engineOk && RimeEngine.getInstance().ensureSession()
+    fun ensureSession(): Boolean {
+        if(!engineOk || isRedeploying()) return false
+        sessionReady=RimeEngine.getInstance().ensureSession()
+        return sessionReady
+    }
 
     @Volatile private var sessionReady = false
 
@@ -456,6 +461,7 @@ object RimeManager {
         groupId: String,
         onSwitched: (Boolean) -> Unit = {},
     ) {
+        if(isRedeploying()){ onSwitched(false);return }
         if (groupId == currentGroupId(context)) {
             onSwitched(true)
             return
@@ -528,6 +534,7 @@ object RimeManager {
         enabledIds: List<String>,
         onDone: (Boolean) -> Unit = {},
     ) {
+        if(isRedeploying()){onDone(false);return}
         val dir = userDirForGroup(context, groupId)
         val f = File(dir, "default.custom.yaml")
         CoroutineScope(Dispatchers.IO).launch {
@@ -580,11 +587,7 @@ object RimeManager {
                 true
             }.getOrDefault(false)
             if (ok) {
-                // 在线重部署：destroy → 重新 init → 维护 → 会话
-                RimeEngine.getInstance().destroy()
-                sessionReady = false
-                val ready = runCatching { ensureReady(context) }.getOrDefault(false)
-                val sessionOk = ready && ensureSessionAfterMaintenance()
+                val sessionOk = groupId!=currentGroupId(context) || deployImportedSchemas(context)
                 android.os.Handler(android.os.Looper.getMainLooper()).post { onDone(sessionOk) }
             } else {
                 android.os.Handler(android.os.Looper.getMainLooper()).post { onDone(false) }
@@ -592,16 +595,35 @@ object RimeManager {
         }
     }
 
-    /** 立即重新部署当前组（导入/部署键由设置页调用）：触发全量维护并重建会话。 */
-    suspend fun deployImportedSchemas(context: Context) = withContext(Dispatchers.IO) {
-        clearDisplayNameCache() // 轮19.7：部署后 schema.yaml 可能被重写，方案名缓存失效
-        val kicked = runCatching { RimeEngine.getInstance().startMaintenance(true) }
-            .onFailure { Log.e(TAG, "deployImportedSchemas failed", it) }
-            .getOrDefault(false)
-        if (kicked) ensureSessionAfterMaintenance()
-        kicked
+    private val redeploying=java.util.concurrent.atomic.AtomicBoolean(false)
+    fun isRedeploying()=redeploying.get()
+    suspend fun deployImportedSchemas(context: Context):Boolean = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
+        if(!engineOk || !redeploying.compareAndSet(false,true))return@withContext false
+        val group=currentGroupId(context)
+        val start=android.os.SystemClock.elapsedRealtime()
+        var ok=false
+        try {
+            val user=userDirForGroup(context,group)
+            val shared=sharedDirOf(context)
+            user.mkdirs();shared.mkdirs()
+            val engine=RimeEngine.getInstance()
+            if(!RimeEngine.isInitialized()){
+                syncAssets(context,shared)
+                engine.initialize(user.absolutePath,shared.absolutePath)
+            }
+            sessionReady=false
+            ok=engine.maintainAndReload(user.absolutePath,shared.absolutePath,groupPreferredSchemaId(context,group)) && currentGroupId(context)==group
+            sessionReady=ok
+            if(ok)recordGroupSchema(context,engine.getCurrentSchema())
+            ok
+        }catch(e:Exception){Log.e(TAG,"deploy/reload failed",e);false}
+        finally{
+            clearDisplayNameCache()
+            redeploying.set(false)
+            com.azime.input.ime.AZimeService.instance?.afterDeploy()
+            com.azime.input.core.diag.Diag.info("Deploy","maintenance+reload ok=$ok ms=${android.os.SystemClock.elapsedRealtime()-start}")
+        }
     }
-
     // ── 资产同步 ──────────────────────────────────────────────
 
     /**

@@ -55,8 +55,8 @@ android {
         minSdk = 23
         targetSdk = 34
         // 版本号：每轮改动递增 versionCode（装机核对用），版本名在发版时确定。
-        versionCode = 221
-        versionName = "1.1.0-workshop08"
+        versionCode = 222
+        versionName = "1.1.0-workshop09"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
