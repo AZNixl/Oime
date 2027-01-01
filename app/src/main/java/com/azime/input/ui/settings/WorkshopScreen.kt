@@ -12,6 +12,7 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.*
 import com.azime.input.core.ai.AiManager as AI
+import com.azime.input.core.ai.AiLinks
 import com.azime.input.core.keyboard.KeyboardManager as KM
 import com.azime.input.core.workshop.*
 import com.azime.input.data.model.KeyType
@@ -40,7 +41,7 @@ import kotlinx.coroutines.*
     val draft=history[index];var before by remember{mutableStateOf(false)}
     var instruction by remember{mutableStateOf("")};var ref by remember{mutableStateOf("")};var note by remember{mutableStateOf("先试离线示例，或描述想改的键位。")}
     var busy by remember{mutableStateOf(false)};var dialog by remember{mutableStateOf("")};var job by remember{mutableStateOf<Job?>(null)}
-    val channel=AI.provider(ctx)?.name?:"未配置";val model=AI.model(ctx)
+    val link=remember { AiLinks.resolve(ctx,AiLinks.STUDIO) };val channel=link?.name?:"未配置";val model=link?.model.orEmpty()
     fun accept(raw:String){
         runCatching{Patch.apply(draft,raw)}.onSuccess{next->
             if(next.layout==draft.layout && next.colors==draft.colors) note=next.report.ifBlank{"未产生变化"}
@@ -75,7 +76,7 @@ import kotlinx.coroutines.*
         Text("$channel · ${model.ifBlank{"默认模型"}}\n仅支持布局、键宽高、三类键色、字母长按及四向手势。未应用草稿离开即丢弃。",style=MaterialTheme.typography.bodySmall)
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-            Button(enabled=!busy && valid && (instruction.isNotBlank()||ref.isNotBlank()),onClick={if(!AI.isReady(ctx))note="请先配置 AI 服务商与模型" else dialog="发送"}){Text("发送给 AI")}
+            Button(enabled=!busy && valid && (instruction.isNotBlank()||ref.isNotBlank()),onClick={if(link?.ready()!=true)note="请先配置 AI 服务商与模型" else dialog="发送"}){Text("发送给 AI")}
             OutlinedButton(enabled=!busy && index>0 && !before,onClick={dialog="应用"}){Text("另存并应用")}
             if(job!=null) TextButton(onClick={job?.cancel();job=null;busy=false;note="已停止接收本轮结果"}){Text("取消")}
         }
@@ -85,7 +86,7 @@ import kotlinx.coroutines.*
     if(dialog.isNotEmpty()){
         val op=dialog
         val payload=if(op=="发送")Patch.request(draft,instruction.ifBlank{"将提供的配置中可兼容的布局、配色和手势转换为当前键盘的补丁，说明无法迁移项。"},ref) else ""
-        AlertDialog(onDismissRequest={dialog=""},title={Text(when(op){"发送"->"发送至 $channel？";"应用"->"切换到新布局？";else->"恢复上一布局？"})},text={
+        AlertDialog(onDismissRequest={dialog=""},title={Text(when(op){"发送"->"发送至 $channel · $model？";"应用"->"切换到新布局？";else->"恢复上一布局？"})},text={
             Column(Modifier.verticalScroll(rememberScrollState())){
                 if(op=="发送"){Text("下方内容和固定补丁协议将发送给模型。请检查并移除个人信息、密钥与私人短语。配置仅本轮发送，不执行脚本。")
                     Text(payload,fontSize=13.sp)} else if(op=="应用"){Text("保留原布局，另存为 AI26 副本。可在工坊恢复。")
@@ -94,7 +95,7 @@ import kotlinx.coroutines.*
         },dismissButton={TextButton(onClick={dialog=""}){Text("取消")}},confirmButton={TextButton(onClick={dialog=""
             if(op=="发送"){
                 busy=true;note="正在生成补丁…";job=scope.launch{
-                    try{val res=withContext(Dispatchers.IO){AI.chat(ctx.applicationContext,Patch.system,payload)};ensureActive()
+                    try{val res=withContext(Dispatchers.IO){AI.request(requireNotNull(link),Patch.system,payload)};ensureActive()
                         if(!res.ok)note=res.error.take(120) else if(KM.mainLayout()!=base)note="原键盘已变化，请重新进入" else {accept(res.text);ref="";instruction=""}
                     }finally{if(isActive){busy=false;job=null}}
                 }

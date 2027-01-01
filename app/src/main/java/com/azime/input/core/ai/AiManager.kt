@@ -87,11 +87,7 @@ object AiManager {
     }
 
     /** 当前是否可用（有提供商 + 已填 Key ✓）。 */
-    fun isReady(c: Context): Boolean {
-        val p = provider(c) ?: return false
-        return com.azime.input.core.speech.WebAsrProviders.cfgOf(c, p).key.isNotBlank()
-    }
-
+    fun isReady(c:Context):Boolean = AiLinks.resolve(c)?.ready()==true
     data class Result(val ok: Boolean, val text: String, val error: String = "")
 
     /**
@@ -100,17 +96,14 @@ object AiManager {
      * @param user 用户内容（文本）
      * @param imageBase64 可选：PNG 的 base64（多模态 ✓ 用于手写兜底 ✓）
      */
-    fun chat(context: Context, system: String, user: String, imageBase64: String? = null): Result {
-        val p = provider(context) ?: return Result(false, "", "未选择 AI 提供商")
-        val cfg = com.azime.input.core.speech.WebAsrProviders.cfgOf(context, p)
-        if (cfg.key.isBlank()) return Result(false, "", "「${p.name}」还没填 API Key（语音手写管理 → 联网语音）")
-        val model = model(context).ifBlank { DEFAULT_CHAT_MODEL[p.id] ?: "" }
-        if (model.isBlank()) return Result(false, "", "未设置 AI 模型")
-        val base = cfg.url.trimEnd('/')
-        val url = when {
-            base.endsWith("/v1") || base.contains("/api/v3") || base.contains("/paas/v4") -> "$base/chat/completions"
-            else -> "$base/v1/chat/completions"
-        }
+    fun chat(context: Context, system: String, user: String, imageBase64: String? = null, role:String="default"):Result {
+        val link=AiLinks.resolve(context,role) ?: return Result(false,"","请先配置 AI 连接")
+        return request(link,system,user,imageBase64)
+    }
+    internal fun request(cfg:Link,system:String,user:String,imageBase64:String?=null):Result {
+        if(!cfg.ready())return Result(false,"","请检查 AI 连接地址、Key 和模型 ID")
+        val model=cfg.model
+        val url=AiLinks.root(cfg.url)+"/chat/completions"
         return runCatching {
             val userContent = if (imageBase64 == null) JSONObject().put("role", "user").put("content", user)
             else JSONObject().put("role", "user").put(
@@ -133,6 +126,7 @@ object AiManager {
                     .put(userContent))
             }
             val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects=false
                 requestMethod = "POST"
                 doOutput = true
                 connectTimeout = 10_000
@@ -140,20 +134,18 @@ object AiManager {
                 setRequestProperty("Content-Type", "application/json")
                 setRequestProperty("Authorization", "Bearer ${cfg.key.trim()}")
             }
-            conn.outputStream.use { it.write(payload.toString().toByteArray()) }
-            val code = conn.responseCode
-            val body = if (code in 200..299) conn.inputStream.bufferedReader().readText()
-            else conn.errorStream?.bufferedReader()?.readText().orEmpty()
-            com.azime.input.core.diag.Diag.log("AI", "chat $model http=$code len=${body.length}")
-            if (code !in 200..299) {
-                return@runCatching Result(false, "", "AI 请求失败（$code）：${body.take(120)}")
-            }
+            val body=try {
+                conn.outputStream.use { it.write(payload.toString().toByteArray()) }
+                val code=conn.responseCode
+                if(code !in 200..299) return@runCatching Result(false,"",AiLinks.http(code))
+                conn.inputStream.bufferedReader().use { it.readText() }
+            } finally {conn.disconnect()}
             val text = runCatching {
                 JSONObject(body).optJSONArray("choices")?.optJSONObject(0)
                     ?.optJSONObject("message")?.optString("content", "").orEmpty()
             }.getOrDefault("")
             if (text.isBlank()) Result(false, "", "AI 返回为空") else Result(true, text.trim())
-        }.getOrElse { Result(false, "", "网络失败：${it.message ?: "未知"}") }
+        }.getOrElse { Result(false, "", AiLinks.error(it)) }
     }
 
     // ── 各功能的系统提示词 ────────────────────────────────────

@@ -571,7 +571,7 @@ class AZimeService : InputMethodService() {
                                     com.azime.input.core.ai.AiManager.chat(
                                         this@AZimeService,
                                         com.azime.input.core.ai.AiManager.SYS_COMMAND,
-                                        text,
+                                        text, role=com.azime.input.core.ai.AiManager.F_COMMAND,
                                     )
                                 }
                                 if (r.ok) {
@@ -1929,7 +1929,7 @@ class AZimeService : InputMethodService() {
                     ai.status = "生成中…"
                     val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                         com.azime.input.core.ai.AiManager.chat(
-                            this@AZimeService, ai.systemPrompt(), src,
+                            this@AZimeService, ai.systemPrompt(), src, role=if(mode==com.azime.input.core.ai.AiSession.Mode.CHAT) com.azime.input.core.ai.AiManager.F_CHAT else com.azime.input.core.ai.AiManager.F_CONTINUE,
                         )
                     }
                     if (revision != aiRevision.get() || ai.mode != mode ||
@@ -1994,7 +1994,7 @@ class AZimeService : InputMethodService() {
                 kotlinx.coroutines.delay(600)
                 if (!valid()) return@launch
                 val r = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    com.azime.input.core.ai.AiManager.chat(this@AZimeService, sys, src)
+                    com.azime.input.core.ai.AiManager.chat(this@AZimeService, sys, src,role=if(mode==com.azime.input.core.ai.AiSession.Mode.POLISH) com.azime.input.core.ai.AiManager.F_REWRITE else com.azime.input.core.ai.AiManager.F_TRANSLATE)
                 }
                 if (!valid()) return@launch
                 if (!r.ok || r.text.isBlank()) {
