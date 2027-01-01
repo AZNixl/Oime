@@ -10,4 +10,5 @@
 -->
 <full-backup-content>
     <exclude domain="sharedpref" path="speech_prefs.xml" />
+        <exclude domain="sharedpref" path="oime_ai_connections.xml" />
 </full-backup-content>
