@@ -450,6 +450,10 @@ fun AzimeKeyboardScreen(
     voiceRms: androidx.compose.runtime.State<Float>,
     modifier: Modifier = Modifier,
 ) {
+    val tapScope = androidx.compose.runtime.rememberCoroutineScope()
+    val currentEmit by rememberUpdatedState(onAction)
+    val taps=remember(tapScope,FloatArt.session,KeyboardManager.layoutRev(),state.page,state.asciiMode){WorkshopTap(tapScope){ currentEmit(it) }}
+    androidx.compose.runtime.DisposableEffect(taps){onDispose{taps.cancel()}}
     val initialColors = keyboardColors()
     val c = remember(initialColors, KeyboardManager.layoutRev(),state.page) {
         val background=if(state.page=="main" && KeyboardManager.isWorkshop()) KeyboardManager.workshopColors(KeyboardManager.activeMainName())["background"] else null
@@ -857,7 +861,18 @@ fun AzimeKeyboardScreen(
                         ),
                     verticalArrangement = Arrangement.spacedBy(rowGap),
                 ) {
-                    for (row in layout.rows) {
+                    val adaptive = state.page=="main" && KeyboardManager.isWorkshop() && layout.name==KeyboardManager.activeMainName()
+                    val composing = state.preedit.isNotEmpty() || state.candidates.isNotEmpty()
+                    val displayRows=remember(layout,adaptive,composing,state.asciiMode,state.shiftOn,state.capsOn){
+                        if(!adaptive) layout.rows else layout.rows.mapNotNull { row ->
+                            val shown=row.keys.filter{ k->when(k.visibleWhen){
+                                "composing"->composing;"idle"->!composing;"ascii"->state.asciiMode;"chinese"->!state.asciiMode
+                                "shift"->state.shiftOn||state.capsOn;"lower"->!state.shiftOn&&!state.capsOn;else->true
+                            }}
+                            if(shown.none{it.code!="spacer"}) null else row.copy(keys=shown)
+                        }
+                    }
+                    for (row in displayRows) {
                         // 行高 = 标准键高 × 行内最大 height 系数（编辑器可调）
                         val rowH = keyH * com.azime.input.core.workshop.RowSizing.factor(row)
                         Row(
@@ -867,7 +882,7 @@ fun AzimeKeyboardScreen(
                             horizontalArrangement = Arrangement.spacedBy(colGap),
                         ) {
                             for (key in row.keys) {
-                                KeyboardKey(key = key, state = state, onAction = onAction)
+                                KeyboardKey(key = key, state = state, onAction = onAction, taps=if(adaptive)taps else null)
                             }
                             // 键宽与第一行（10 键）一致：不足 10 份的行尾部留白
                             val total = row.keys.sumOf { it.width.toDouble() }.toFloat()
@@ -3252,13 +3267,13 @@ private fun NumpadSliderKey(onAction: (KeyAction) -> Unit, modifier: Modifier) {
 private enum class Dir { UP, DOWN, LEFT, RIGHT }
 
 @Composable
-private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (KeyAction) -> Unit) {
+private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (KeyAction) -> Unit,taps:WorkshopTap?=null) {
     val c = keyboardColors()
     val isShiftActive = key.code == "shift" && (state.shiftOn || state.capsOn)
     val wsColors = if(state.page=="main") remember(KeyboardManager.layoutRev()) {
         KeyboardManager.workshopColors(KeyboardManager.activeMainName()).mapValues { Color(android.graphics.Color.parseColor(it.value)) }
     } else emptyMap()
-    val workshop=state.page=="main" && KeyboardManager.isWorkshop()
+    val workshop=taps!=null
     val overrideBg = if(isShiftActive) null else wsColors[com.azime.input.core.workshop.Patch.id(key)] ?: wsColors[when(key.type){
         KeyType.ENTER -> "accent"
         KeyType.CHARACTER,KeyType.SPACE -> "key"
@@ -3464,6 +3479,7 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
         if (pressing) {
             delay(KeyboardManager.longPressMs().toLong())
             if (pressing && !longFired && !longCancelled) {
+                taps?.finish()
                 when {
                     curSymbols.isNotEmpty() -> {
                         // 轮19.21：长按即打点——记录本次气泡的真实列表与英文状态
@@ -3549,13 +3565,18 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
         )
         .background(bgAnimated, RoundedCornerShape(keyCornerDp))
     val liveSelection by rememberUpdatedState(workshopCandidate)
-    fun tapKey(){if(liveSelection>=0) onAction(KeyAction.Candidate(liveSelection)) else onKeyAction(key,state.page,onAction)}
+    val liveState by rememberUpdatedState(state)
+    fun tapKey(){
+        val st=liveState
+        if(taps!=null) taps.tap(key,st.preedit.isNotEmpty()||st.candidates.isNotEmpty(),liveSelection,st.candidates.size){onKeyAction(key,st.page,onAction)}
+        else if(liveSelection>=0) onAction(KeyAction.Candidate(liveSelection)) else onKeyAction(key,st.page,onAction)
+    }
     if (hasGestures) {
         // 手势闭包内读取最新 state（preedit 等会随打字频繁变化）
         val currentState by rememberUpdatedState(state)
         // 轮19.55：key 用**整个数据类**做 key（原来只有 code/longClick/page）——
         // 否则编辑了四向滑动动作后，手势块不会重启 ⇒ 用的还是旧动作（用户反馈"改了不即时生效"）
-        baseModifier = baseModifier.pointerInput(key, state.page) {
+        baseModifier = baseModifier.pointerInput(key, state.page, taps) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
                 longFired = false
@@ -3665,6 +3686,7 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
                         onAction(KeyAction.DeleteSelection)
                     }
                     activeDir != null -> {
+                        taps?.finish()
                         val action = when (activeDir) {
                             Dir.UP -> key.swipeUp ?: if (key.type == KeyType.DELETE) KeyActions.BS_UP else null
                             Dir.DOWN -> key.swipeDown ?: if (key.type == KeyType.DELETE) KeyActions.BS_DOWN else null
@@ -3716,6 +3738,7 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
         val goesSymbols = pageJumpKey && KeyboardManager.preferredPage() == "symbols"
         val symbolsKeyGoesNumpad = goesNumpad
         val iconName = when {
+            workshop && composingNow && key.composingLabel!=null -> null
             workshopCandidate>=0 || (workshop && key.icon==null && key.label.isNotBlank() && key.label!="123") -> null
             // 轮19.158 续6：**symgrid 键恒定符号图标** ✓ —— 不依赖布局里的 icon 字段 ✓
             // （用户自定义布局往往没写 icon ✗ 于是显示"符号"文字 ✗ 要求"写入全部相关信息" ✓）
@@ -3724,6 +3747,7 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
             else -> key.icon
         }
         val labelText = when {
+            workshop && composingNow && key.composingLabel!=null -> key.composingLabel
             workshopCandidate>=0 -> state.candidates[workshopCandidate].text
             workshop && key.label.isNotBlank() && key.label!="123" -> label
             goesNumpad -> "123"

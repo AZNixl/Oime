@@ -60,6 +60,13 @@ data class Key(
      * 功能键（换挡/退格/回车/空格/返回等）用；文字标签仍保留（无图标时回落、无障碍描述用）。
      */
     val icon: String? = null,
+    val slotId: String? = null,
+    val tapAction: String? = null,
+    val doubleAction: String? = null,
+    val tripleAction: String? = null,
+    val composingAction: String? = null,
+    val visibleWhen: String? = null,
+    val composingLabel: String? = null,
 )
 
 enum class KeyType {
