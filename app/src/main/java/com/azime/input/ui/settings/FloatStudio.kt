@@ -23,10 +23,7 @@ import kotlin.math.roundToInt
 
 @Composable private fun Field(title:String,v:Int,lo:Int,hi:Int,set:(Int)->Unit){
     var input by remember { mutableStateOf<String?>(null) }
-    Row(verticalAlignment=Alignment.CenterVertically){
-        Text(title,Modifier.weight(1f)); TextButton(onClick={input=v.toString()}){Text(v.toString(),fontSize=17.sp)}
-    }
-    Slider(v.toFloat(),{set(it.roundToInt())},valueRange=lo.toFloat()..hi.toFloat())
+    XimeSlider(title,v.toString(),v.toFloat(),lo.toFloat()..hi.toFloat(),editValue={input=v.toString()}) { set(it.roundToInt()) }
     if(input!=null){
         val number=input?.toIntOrNull()
         AlertDialog(onDismissRequest={input=null},title={Text(title)},text={OutlinedTextField(input.orEmpty(),{input=it},label={Text("$lo ～ $hi")},singleLine=true)},
@@ -48,9 +45,9 @@ import kotlin.math.roundToInt
         var open by remember {mutableStateOf(false)}
         Row(Modifier.fillMaxWidth().clickable{open=true}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){
             Text(title,Modifier.weight(1f)); Text("#%08X".format(s[id]),fontSize=13.sp)
-            Box(Modifier.padding(start=8.dp).size(28.dp).border(1.dp,Color.Gray).background(Color(s[id])))
+            Box(Modifier.padding(start=8.dp).size(28.dp).border(1.dp,MaterialTheme.colorScheme.outline).background(Color(s[id])))
         }
-        if(open) ColorPickerDialog(title,s[id],{open=false}){put(id,it);open=false}
+        if(open) StudioPalette(title,s,id,{open=false}){put(id,it);open=false}
     }
     val names by produceState(initialValue=emptyList<String>()){value=withContext(Dispatchers.IO){FloatArt.names()}}
     val image=FloatArt.load(name)
@@ -60,15 +57,15 @@ import kotlin.math.roundToInt
     var run by remember {mutableStateOf(0)}
     var phase by remember {mutableStateOf(0)}
     LaunchedEffect(run,name){if(run>0){phase=1;delay(s["wait"].toLong());phase=2;delay(500);phase=0}}
-    MaterialTheme(colorScheme=lightColorScheme(primary=Color(0xff24694e))){
-        Surface(Modifier.fillMaxSize().padding(padding),color=Color(0xfff7f8f6)){
-            Column(Modifier.fillMaxSize().padding(horizontal=12.dp)){
+    val cs=MaterialTheme.colorScheme
+        Surface(Modifier.fillMaxSize().padding(padding),color=cs.surface){
+            Column(Modifier.fillMaxSize().padding(horizontal=16.dp,vertical=4.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())){
-                    Switch(enabled,{enabled=it});Text("启用");TextButton(onClick={land=!land}){Text(if(land)"横屏 ▾" else "竖屏 ▾")}
+                    Switch(enabled,{enabled=it});Spacer(Modifier.width(6.dp));Text("启用");TextButton(onClick={land=!land}){Text(if(land)"横屏 ▾" else "竖屏 ▾")}
                     TextButton(onClick={done()}){Text("放弃")}
                     Button(onClick={KM.saveStudio(JSONObject(data).toString(),name,enabled);done()}){Text("保存并应用")}
                 }
-                BoxWithConstraints(Modifier.fillMaxWidth().weight(0.4f).background(Color(0xffe5ebe7),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){
+                BoxWithConstraints(Modifier.fillMaxWidth().weight(0.4f).background(cs.surfaceVariant,settingsCardShape()),contentAlignment=Alignment.Center){
                     if(image==null) Text("读取图片中，请检查 Documents/Oime/images/悬浮窗/")
                     else {
                         val sw=if(land) maxOf(config.screenWidthDp,config.screenHeightDp) else minOf(config.screenWidthDp,config.screenHeightDp)
@@ -93,15 +90,16 @@ import kotlin.math.roundToInt
                 }
                 Text("$name · 拖图中文字定位 · 返回不保存",fontSize=13.sp)
                 Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                    listOf("图片位置","窗口显示","编码","候选","注释","序号","换图").forEachIndexed{i,t->FilterChip(page==i,{page=i},{Text(t)})}
+                    listOf("图片位置","窗口显示","编码","候选","注释","序号","换图").forEachIndexed{i,t->OimeChip(page==i,{page=i},{Text(t)})}
                 }
+                Card(Modifier.fillMaxWidth().weight(0.6f),colors=grayCardColors(),shape=settingsCardShape()){
                 key(page,name,land){
-                    Column(Modifier.weight(0.6f).verticalScroll(rememberScrollState())){
+                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=14.dp,vertical=10.dp)){
                         when(page){
                             0->{
                                 LazyRow(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                                     items(names,key={it}){ f->val thumb=FloatArt.load(f,240)
-                                        Column(Modifier.width(104.dp).border(1.dp,if(f==name) Color(0xff207954) else Color.LightGray,RoundedCornerShape(8.dp)).clickable{name=f}.padding(4.dp)){
+                                        Column(Modifier.width(104.dp).border(1.dp,if(f==name) cs.primary else cs.outlineVariant,RoundedCornerShape(8.dp)).clickable{name=f}.padding(4.dp)){
                                             Box(Modifier.height(50.dp)){if(thumb!=null)Image(thumb,null,Modifier.fillMaxSize())};Text(f.substringBeforeLast('.'),fontSize=13.sp,maxLines=1)
                                         }
                                     }
@@ -114,9 +112,9 @@ import kotlin.math.roundToInt
                                 toggle("候选分离显示（实验）","split");toggle("同步样式到键盘候选栏","sync")
                                 field("候选数：−1 当前页全部，0 隐藏","count",-1,20)
                                 field("延迟关闭 ms","wait",0,2000);TextButton(onClick={run++}){Text("模拟上屏与延迟隐藏")}
-                                Text("窗口定位");listOf("左侧跟随","右侧跟随","左上跟随","右上跟随","固定位置","左下固定","右下固定","左上固定","右上固定").chunked(3).forEachIndexed{row,line->Row{line.forEachIndexed{col,t->val i=row*3+col;FilterChip(s["position"]==i,{put("position",i)},{Text(t,fontSize=13.sp)})}}}
+                                Text("窗口定位");listOf("左侧跟随","右侧跟随","左上跟随","右上跟随","固定位置","左下固定","右下固定","左上固定","右上固定").chunked(3).forEachIndexed{row,line->Row{line.forEachIndexed{col,t->val i=row*3+col;OimeChip(s["position"]==i,{put("position",i)},{Text(t,fontSize=13.sp)})}}}
                                 field("窗口水平偏移 dp","dx",-400,400);field("窗口垂直偏移 dp","wy",-500,500)
-                                Text("打字时拖动图片移动窗口");Row{listOf("禁止","允许","仅一次").forEachIndexed{i,t->FilterChip(s["move"]==i,{put("move",i)},{Text(t)})}}
+                                Text("打字时拖动图片移动窗口");Row{listOf("禁止","允许","仅一次").forEachIndexed{i,t->OimeChip(s["move"]==i,{put("move",i)},{Text(t)})}}
                             }
                             2->{field("输入码字号 sp","code");color("字母颜色","ink");color("字母背景","paper");toggle("分隔符 ^","sep");color("箭头颜色","arrow");color("箭头背景","arrowBg")}
                             3->{field("候选字号 sp","word");field("文字左间距 px","wordL",0,64);field("文字右间距 px","wordR",0,64);toggle("首选强调","accent");color("普通文字","fg");color("首选文字","first");color("首选背景","bg")}

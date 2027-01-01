@@ -1739,6 +1739,7 @@ internal fun XimeSlider(
     valueText: String,
     value: Float,
     range: ClosedFloatingPointRange<Float>,
+    editValue: (() -> Unit)? = null,
     onChange: (Float) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -1749,6 +1750,7 @@ internal fun XimeSlider(
         ) {
             Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             Text(
+                modifier = if (editValue == null) Modifier else Modifier.clickable(onClick = editValue).padding(horizontal = 8.dp, vertical = 5.dp),
                 valueText,
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.primary,
@@ -2680,7 +2682,7 @@ private fun restoreSettings(context: android.content.Context, uri: android.net.U
  * 保持固定 12dp，避免"一切风格版式就变"的观感断裂。
  */
 @Composable
-private fun settingsCardShape(): androidx.compose.foundation.shape.RoundedCornerShape =
+internal fun settingsCardShape(): androidx.compose.foundation.shape.RoundedCornerShape =
     androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
 
 /**
@@ -2688,7 +2690,7 @@ private fun settingsCardShape(): androidx.compose.foundation.shape.RoundedCorner
  * 不再依赖 M3 默认的中性色（默认偏紫）。
  */
 @Composable
-private fun grayCardColors(): androidx.compose.material3.CardColors {
+internal fun grayCardColors(): androidx.compose.material3.CardColors {
     // 轮19.31：Miuix 风格用纯白卡（浅色）/ 深灰卡（暗色）；Material 保持浅灰
     val dark = androidx.compose.foundation.isSystemInDarkTheme()
     val miuix = com.azime.input.core.theme.KeyboardTheme.isMiuix()
@@ -4006,7 +4008,7 @@ private fun CandidateKeyEditorPage(padding: androidx.compose.foundation.layout.P
  * ⇒ 这里只是一个**透传包装** ✓（保留"改一处、全项目 15 处生效"的好处 ✓）
  */
 @Composable
-private fun OimeChip(
+internal fun OimeChip(
     selected: Boolean,
     onClick: () -> Unit,
     label: @Composable () -> Unit,
