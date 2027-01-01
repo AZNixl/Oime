@@ -979,5 +979,27 @@ object KeyboardManager {
         bumpLayoutRev()   // 轮19.54：切主布局即热重载
     }
 
+    fun isWorkshop() = activeMain.startsWith("AI26_") && prefs.contains("base_$activeMain")
+    fun workshopColors(name:String):Map<String,String> = listOf("key","function","accent").mapNotNull { k->
+        prefs.getString("ws_${name}_$k",null)?.let { k to it }
+    }.toMap()
+    fun restoreWorkshop() = synchronized(lock) {
+        val old=prefs.getString("base_$activeMain",null) ?: error("没有上一个布局")
+        require(loadLayout(old)!=null){"原布局已移除"};setActiveMainLocked(old)
+    }
+    internal fun installWorkshop(base:KeyboardLayout,d:com.azime.input.core.workshop.Draft) = synchronized(lock) {
+        require(mainLayout()==base && activeMain==base.name){"原布局已变化，请重新进入"}
+        val name="AI26_"+System.currentTimeMillis()
+        val file=layoutFile(name);require(!file.exists() && name !in customs)
+        val saved=d.layout.copy(name=name);val tmp=File(dir,"$name.tmp")
+        try {
+            tmp.writeText(gson.toJson(saved))
+            require(gson.fromJson(tmp.readText(),KeyboardLayout::class.java)==saved){"布局校验失败"}
+            check(tmp.renameTo(file)){"无法保存布局"}
+        } finally {tmp.delete()}
+        val edit=prefs.edit().putString("base_$name",base.name)
+        d.colors.forEach{(k,v)->edit.putString("ws_${name}_$k",v)}
+        edit.apply();customs[name]=saved;setActiveMainLocked(name)
+    }
     private fun layoutFile(name: String) = File(dir, "$name.json")
 }

@@ -834,7 +834,7 @@ fun AzimeKeyboardScreen(
                     val base = KeyboardManager.layoutFor(state.page) ?: KeyboardManager.mainLayout()
                     // 轮19.157：英文模式下主键盘一律用 **26 键**（九宫格 / 十四键无英文形态 ✓，
                     // 用户要求"英文输入切换到 26 键英文键盘" ✓；切回中文自动恢复 ✓）
-                    if (state.page == "main" && state.asciiMode && KeyboardManager.activeMainName() != "qwerty") {
+                    if (state.page == "main" && state.asciiMode && KeyboardManager.activeMainName() != "qwerty" && !KeyboardManager.isWorkshop()) {
                         KeyboardManager.loadLayout("qwerty") ?: base
                     } else base
                 }
@@ -3251,13 +3251,22 @@ private enum class Dir { UP, DOWN, LEFT, RIGHT }
 private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (KeyAction) -> Unit) {
     val c = keyboardColors()
     val isShiftActive = key.code == "shift" && (state.shiftOn || state.capsOn)
-    val bg = when {
+    val wsColors = if(state.page=="main") remember(KeyboardManager.layoutRev()) {
+        KeyboardManager.workshopColors(KeyboardManager.activeMainName()).mapValues { Color(android.graphics.Color.parseColor(it.value)) }
+    } else emptyMap()
+    val overrideBg = if(isShiftActive) null else wsColors[when(key.type){
+        KeyType.ENTER -> "accent"
+        KeyType.CHARACTER,KeyType.SPACE -> "key"
+        else -> "function"
+    }]
+    val bg = overrideBg ?: when {
         isShiftActive -> c.accentActive
         key.type == KeyType.ENTER -> c.accentKeyBg
         key.type == KeyType.CHARACTER || key.type == KeyType.SPACE -> c.keyBg
         else -> c.funcKeyBg
     }
     val fg = when {
+        overrideBg!=null -> if(overrideBg.luminance()>0.18f) Color.Black else Color.White
         isShiftActive -> c.accentActiveText
         key.type == KeyType.ENTER -> c.accentKeyText
         else -> c.text
@@ -3372,7 +3381,7 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
             // ⚠️ 必须排除**英文模式**：英文下渲染的是 qwerty 布局 ✓ 应正常回落 ✓
             //   （否则九宫格/十四键切英文后长按符号全空 ✗ 用户反馈"英文键盘没有符号" ✗）
             state.page == "main" && !state.asciiMode &&
-                KeyboardManager.activeMainName() != "qwerty" -> emptyList()
+                KeyboardManager.activeMainName() != "qwerty" && !KeyboardManager.isWorkshop() -> emptyList()
             // 轮19.24：随中英自动切换（K 键括号表也有 ASCII 变体）
             else -> com.azime.input.data.keyboard.longPressSymbolsFor(key.code, state.asciiMode)
         }
@@ -3774,7 +3783,7 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
             // 轮19.158 续：与长按行为同规则 ✓（含英文模式例外 ✓）
             ?: (if (key.longPressBuiltin == false ||
                     (state.page == "main" && !state.asciiMode &&
-                        KeyboardManager.activeMainName() != "qwerty")) null
+                        KeyboardManager.activeMainName() != "qwerty" && !KeyboardManager.isWorkshop())) null
                 else com.azime.input.data.keyboard.longPressHint(key.code, state.asciiMode))
         if (swipePreview == null && KeyboardManager.hintLong() && hintText != null && key.type == KeyType.CHARACTER) {
             Text(

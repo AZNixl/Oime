@@ -298,6 +298,7 @@ fun SettingsScreen(
         "schemas" to "输入方案",
         "keyboard" to "键盘",
         "theme" to "主题与配色",
+        "workshop" to "AI 工坊 · 开发版",
         "artStudio" to "图片悬浮窗",
         "float" to "悬浮窗及嵌入式",
         "handwriting" to "语音手写管理",
@@ -618,6 +619,10 @@ fun SettingsScreen(
             return@Scaffold
         }
         // ── 二级页：悬浮窗（反馈轮9，参考 trime 悬浮窗） ──
+        if (subPage == "workshop") {
+            WorkshopScreen(padding) { subPage="ai" }
+            return@Scaffold
+        }
         if (subPage == "artStudio") {
             FloatStudio(padding) { subPage = "float" }
             return@Scaffold
@@ -1066,6 +1071,11 @@ fun SettingsScreen(
                         subtitle = "语音识别 · 离线手写（含模型下载）",
                         onClick = { subPage = "handwriting" },
                     )
+                }
+            }
+            item {
+                Card(colors=plainCardColors) {
+                    KsuItem(icon=OimeIcons.tune,title="AI 工坊 · 开发版",subtitle="对话改键 · 配色 · 转换配置片段",onClick={subPage="workshop"})
                 }
             }
             // 轮19.182：**AI** 方块（AI 提供商 / 各功能开关 ✓ 用户要求独立入口 ✓）

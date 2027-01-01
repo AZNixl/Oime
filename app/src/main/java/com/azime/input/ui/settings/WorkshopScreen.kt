@@ -1,0 +1,106 @@
+package com.azime.input.ui.settings
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.*
+import com.azime.input.core.ai.AiManager as AI
+import com.azime.input.core.keyboard.KeyboardManager as KM
+import com.azime.input.core.workshop.*
+import com.azime.input.data.model.KeyType
+import com.azime.input.ui.keyboard.keyboardColors
+import kotlinx.coroutines.*
+
+@Composable private fun DraftView(d:Draft){
+    val c=keyboardColors()
+    Column(Modifier.fillMaxWidth().background(c.bg,RoundedCornerShape(12.dp)).padding(5.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        d.layout.rows.forEach{r->Row(Modifier.fillMaxWidth().height((30f*(r.keys.maxOfOrNull{it.height}?:1f)).dp),horizontalArrangement=Arrangement.spacedBy(3.dp)){
+            r.keys.forEach{k->
+                val role=when(k.type){KeyType.ENTER->"accent";KeyType.CHARACTER,KeyType.SPACE->"key";else->"function"}
+                val bg=d.colors[role]?.let{Color(android.graphics.Color.parseColor(it))}?:when(role){"key"->c.keyBg;"accent"->c.accentKeyBg;else->c.funcKeyBg}
+                if(k.code=="spacer") Spacer(Modifier.weight(k.width)) else Box(Modifier.weight(k.width).fillMaxHeight().background(bg,RoundedCornerShape(5.dp)),contentAlignment=Alignment.Center){
+                    Text(k.label.ifBlank{if(k.code=="space")"空格" else k.code},fontSize=13.sp,maxLines=1,color=if(bg.luminance()>0.18f) Color.Black else Color.White)
+                }
+            }
+        }}
+    }
+}
+@Composable internal fun WorkshopScreen(padding:PaddingValues,settings:()->Unit){
+    val ctx=LocalContext.current;val scope=rememberCoroutineScope()
+    var base by remember{mutableStateOf(KM.mainLayout())}
+    val origin=remember(base){Draft(base,KM.workshopColors(base.name))}
+    var history by remember(base){mutableStateOf(listOf(origin))};var index by remember(base){mutableStateOf(0)}
+    val draft=history[index];var before by remember{mutableStateOf(false)}
+    var instruction by remember{mutableStateOf("")};var ref by remember{mutableStateOf("")};var note by remember{mutableStateOf("先试离线示例，或描述想改的键位。")}
+    var busy by remember{mutableStateOf(false)};var dialog by remember{mutableStateOf("")};var job by remember{mutableStateOf<Job?>(null)}
+    val channel=AI.provider(ctx)?.name?:"未配置";val model=AI.model(ctx)
+    fun accept(raw:String){
+        runCatching{Patch.apply(draft,raw)}.onSuccess{next->
+            if(next.layout==draft.layout && next.colors==draft.colors) note=next.report.ifBlank{"未产生变化"}
+            else {history=history.take(index+1).takeLast(20)+next;index=history.lastIndex;before=false;note=next.report.ifBlank{"草稿已更新"}}
+        }.onFailure{note="未修改：${it.message?.take(120)}"}
+    }
+    val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null){
+        busy=true;scope.launch{try{
+            ref=withContext(Dispatchers.IO){ctx.contentResolver.openInputStream(uri)!!.bufferedReader().use{r->
+                val b=CharArray(24001);var n=0;while(n<b.size){val m=r.read(b,n,b.size-n);if(m<=0)break;n+=m};require(n in 1..24000);String(b,0,n).also{require('\u0000' !in it && '\uFFFD' !in it)}
+            }};note="已载入本地，尚未发送。请删去无关内容及隐私信息。"
+        }catch(e:Exception){note="读取失败，请粘贴 24000 字符以内的 UTF-8 配置片段"}finally{busy=false}}
+    }}
+    val valid=Patch.valid(base)
+    Column(Modifier.padding(padding).fillMaxSize().padding(horizontal=14.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Text("${base.name}  /  ${if(before)"应用前" else "草稿 $index"}",style=MaterialTheme.typography.titleMedium)
+        if(valid) DraftView(if(before)origin else draft) else Text("首版仅支持标准 26 键及其重排布局。请先在键盘编辑器切换到 26 键。")
+        Row(Modifier.horizontalScroll(rememberScrollState())){
+            TextButton(onClick={before=!before}){Text(if(before)"看草稿" else "看原版")}
+            TextButton(enabled=!busy && index>0,onClick={index--;before=false;note=history[index].report}){Text("撤销")}
+            TextButton(enabled=!busy && index<history.lastIndex,onClick={index++;before=false;note=history[index].report}){Text("重做")}
+            TextButton(enabled=!busy && valid,onClick={accept(Patch.demo)}){Text("离线示例：QP 下移")}
+        }
+        Text(note,color=MaterialTheme.colorScheme.primary)
+        OutlinedTextField(instruction,{if(it.length<=2000)instruction=it},enabled=!busy,label={Text("描述修改，或说明如何移植")},placeholder={Text("把 Q、P 移到第二排两侧，回车改蓝色")},modifier=Modifier.fillMaxWidth(),minLines=2,maxLines=5)
+        OutlinedTextField(ref,{if(it.length<=24000)ref=it},enabled=!busy,label={Text("可选：粘贴其他输入法配置 · ${ref.length}/24000")},modifier=Modifier.fillMaxWidth(),maxLines=7)
+        Row(Modifier.horizontalScroll(rememberScrollState())){
+            TextButton(enabled=!busy,onClick={pick.launch(arrayOf("*/*"))}){Text("选一个文本文件")}
+            TextButton(enabled=!busy,onClick={ref=""}){Text("清空附件")}
+            TextButton(enabled=!busy,onClick=settings){Text("AI 设置")}
+        }
+        Text("$channel · ${model.ifBlank{"默认模型"}}\n仅支持布局、键宽高、三类键色、字母长按及四向手势。未应用草稿离开即丢弃。",style=MaterialTheme.typography.bodySmall)
+        if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Button(enabled=!busy && valid && (instruction.isNotBlank()||ref.isNotBlank()),onClick={if(!AI.isReady(ctx))note="请先配置 AI 服务商与模型" else dialog="发送"}){Text("发送给 AI")}
+            OutlinedButton(enabled=!busy && index>0 && !before,onClick={dialog="应用"}){Text("另存并应用")}
+            if(job!=null) TextButton(onClick={job?.cancel();job=null;busy=false;note="已停止接收本轮结果"}){Text("取消")}
+        }
+        if(KM.isWorkshop()) TextButton(enabled=!busy,onClick={dialog="恢复"}){Text("恢复上一个布局和配色")}
+        Spacer(Modifier.height(30.dp))
+    }
+    if(dialog.isNotEmpty()){
+        val op=dialog
+        val payload=if(op=="发送")Patch.request(draft,instruction.ifBlank{"将提供的配置中可兼容的布局、配色和手势转换为当前键盘的补丁，说明无法迁移项。"},ref) else ""
+        AlertDialog(onDismissRequest={dialog=""},title={Text(when(op){"发送"->"发送至 $channel？";"应用"->"切换到新布局？";else->"恢复上一布局？"})},text={
+            Column(Modifier.verticalScroll(rememberScrollState())){
+                if(op=="发送"){Text("下方内容和固定补丁协议将发送给模型。请检查并移除个人信息、密钥与私人短语。配置仅本轮发送，不执行脚本。")
+                    Text(payload,fontSize=13.sp)} else if(op=="应用"){Text("保留原布局，另存为 AI26 副本。可在工坊恢复。")
+                    history.drop(1).take(index).forEach{Text(it.report)}}else Text("当前副本仍会保存在键盘编辑器。")
+            }
+        },dismissButton={TextButton(onClick={dialog=""}){Text("取消")}},confirmButton={TextButton(onClick={dialog=""
+            if(op=="发送"){
+                busy=true;note="正在生成补丁…";job=scope.launch{
+                    try{val res=withContext(Dispatchers.IO){AI.chat(ctx.applicationContext,Patch.system,payload)};ensureActive()
+                        if(!res.ok)note=res.error.take(120) else if(KM.mainLayout()!=base)note="原键盘已变化，请重新进入" else {accept(res.text);ref="";instruction=""}
+                    }finally{if(isActive){busy=false;job=null}}
+                }
+            }else{
+                busy=true;scope.launch{try{withContext(Dispatchers.IO){if(op=="应用")KM.installWorkshop(base,draft) else KM.restoreWorkshop()};base=KM.mainLayout();before=false;note="已切换至 ${base.name}"}catch(e:Exception){note="未切换：${e.message}"}finally{busy=false}}
+            }
+        }){Text("确认$op")}})
+    }
+}
