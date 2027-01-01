@@ -1751,7 +1751,7 @@ internal fun XimeSlider(
             Text(title, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
             Text(
                 modifier = if (editValue == null) Modifier else Modifier.clickable(onClick = editValue).padding(horizontal = 8.dp, vertical = 5.dp),
-                valueText,
+                text = valueText,
                 style = MaterialTheme.typography.bodySmall,
                 color = cs.primary,
                 fontWeight = FontWeight.Bold,
