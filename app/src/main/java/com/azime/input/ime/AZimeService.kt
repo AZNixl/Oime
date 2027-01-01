@@ -138,7 +138,7 @@ class AZimeService : InputMethodService() {
                 }
             }
         }
-        KeyboardManager.initialize(applicationContext)
+        // AZimeApplication already loaded layouts; do not read them twice.
         clipHistory.addAll(loadJsonList(clipHistoryFile))
         phraseItems.addAll(loadJsonList(phraseFile))
         // 轮19.1 修复：加载的剪贴板历史必须推给 uiState，否则要等下一次复制（recordClip）
@@ -247,15 +247,16 @@ class AZimeService : InputMethodService() {
     }
 
     override fun onCreateInputView(): View {
-        com.azime.input.core.diag.Diag.info("Boot", "onCreateInputView 开始（要建键盘视图了）")
+        traceIme("createView")
         lifecycleOwner.resume() // 视图可能被重建（配置变化），确保 Compose 生命周期就绪
         val composeView = ComposeView(this)
+        keyboardView=composeView
         composeView.setViewTreeLifecycleOwner(lifecycleOwner)
         composeView.setViewTreeSavedStateRegistryOwner(lifecycleOwner)
         // 不能预先 setContent：ComposeView.onAttachedToWindow 会立刻创建组合，
         // 而 WindowRecomposer 从窗口「根视图」查找 ViewTreeLifecycleOwner，此时祖先链
         // 还没挂 owner，会抛 "ViewTreeLifecycleOwner not found from ...parentPanel" 并崩溃。
-        // 所以 attach 后先补挂整条祖先链，再 post 设内容。
+        // 所以 attach 后先补挂整条祖先链，随后立即设内容，避免首帧测量空视图。
         composeView.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) {
                 var p = v.parent as? View
@@ -264,8 +265,7 @@ class AZimeService : InputMethodService() {
                     p.setViewTreeSavedStateRegistryOwner(lifecycleOwner)
                     p = p.parent as? View
                 }
-                v.post {
-                    if (!v.isAttachedToWindow) return@post
+                if (!composeView.hasComposition) {
                     composeView.setContent {
                         MaterialTheme(colorScheme = lightColorScheme()) {
                             val state by uiState.collectAsState()
@@ -283,7 +283,29 @@ class AZimeService : InputMethodService() {
         return composeView
     }
 
+    private var keyboardView:ComposeView?=null
+    private var showSerial=0L
+    private var cursorSubscribed=false
+    private var deferred=false
+    private fun traceIme(event:String){
+        val now=System.currentTimeMillis()
+        val serial=showSerial
+        scope.launch(Dispatchers.IO){
+            runCatching { synchronized(Perf){
+                val folder=com.azime.input.core.diag.Diag.dir() ?: return@synchronized
+                val f=File(folder,"ime-open.txt")
+                if(f.length()>131072)f.delete()
+                f.appendText("$now #$serial $event\n")
+            } }
+        }
+    }
+    override fun onShowInputRequested(flags:Int,configChange:Boolean):Boolean {
+        val ok=super.onShowInputRequested(flags,configChange)
+        traceIme("requested flags=$flags config=$configChange allowed=$ok")
+        return ok
+    }
     override fun onStartInput(info: EditorInfo?, restarting: Boolean) {
+        traceIme("startInput restart=$restarting")
         if (!restarting) FloatArt.reset()
         super.onStartInput(info, restarting)
         invalidateAi()
@@ -300,9 +322,25 @@ class AZimeService : InputMethodService() {
     private val drawObserver = android.view.ViewTreeObserver.OnPreDrawListener {
         if (opening != 0L || drawStart != 0L) {
             val now = System.nanoTime()
-            if (opening != 0L) Perf.open.add((now - opening) / 1000)
+            if (opening != 0L) {
+                val view=keyboardView
+                if(view!=null && view.isAttachedToWindow && view.height>0 && view.width>0 && view.hasComposition){
+                    Perf.open.add((now-opening)/1000)
+                    traceIme("preDraw us=${(now-opening)/1000} h=${view.height}")
+                    opening=0L
+                    if(deferred){
+                        deferred=false
+                        val serial=showSerial
+                        view.post {
+                            if(serial==showSerial && measuredView!=null && view.isAttachedToWindow){
+                                if(KeyboardManager.floatEnabled()) cursorSubscribed=runCatching{currentInputConnection?.requestCursorUpdates(android.view.inputmethod.InputConnection.CURSOR_UPDATE_MONITOR)==true}.getOrDefault(false)
+                                readClipboard()
+                            }
+                        }
+                    }
+                }
+            }
             if (drawStart != 0L) Perf.nextDraw.add((now - drawStart) / 1000)
-            opening = 0L
             drawStart = 0L
         }
         true
@@ -316,15 +354,18 @@ class AZimeService : InputMethodService() {
     }
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         val startNs = System.nanoTime()
+        showSerial++
+        traceIme("startView restart=$restarting")
         super.onStartInputView(info, restarting)
         FloatArt.visible = true
+        deferred=true
+        opening=startNs
         if (measuredView == null) {
-            opening = startNs
             measuredView = window?.window?.decorView
             measuredView?.viewTreeObserver?.addOnPreDrawListener(drawObserver)
             Perf.show(scope)
         }
-        com.azime.input.core.diag.Diag.info("Boot", "onStartInputView 开始（super 已调 ✓，键盘要显示了）")
+        keyboardView?.invalidate()
         lifecycleOwner.resume()
         currentEditorInfo = info
         // 主题深浅色可能已切换：每次弹键刷新导航条增高区颜色
@@ -334,7 +375,6 @@ class AZimeService : InputMethodService() {
         selectAnchor = -1
         selectCursor = -1
         joystickAnchor = -1
-        readClipboard()
         // 键盘高度/增高行设置变化后热重建视图
         val sig = KeyboardManager.sizeSignature()
         if (lastSizeSignature.isNotEmpty() && sig != lastSizeSignature) {
@@ -343,12 +383,14 @@ class AZimeService : InputMethodService() {
         lastSizeSignature = sig
         // 轮19.17：真正的引擎初始化推迟到这里（键盘第一次要显示时）
         ensureEngineAsync()
-        // 轮19.11：悬浮窗跟随光标——请求系统回传光标位置（Xime/trime2 同款做法）
-        runCatching {
-            getCurrentInputConnection()?.requestCursorUpdates(
-                android.view.inputmethod.InputConnection.CURSOR_UPDATE_MONITOR,
-            )
-        }
+        val serial=showSerial
+        window?.window?.decorView?.postDelayed({
+            if(serial==showSerial && opening!=0L && measuredView!=null){
+                val v=keyboardView
+                traceIme("late ms=${(System.nanoTime()-startNs)/1000000} attached=${v?.isAttachedToWindow} h=${v?.height} shown=$isInputViewShown")
+                if(isInputViewShown && v?.isAttachedToWindow==true){v.requestLayout();v.invalidate()}
+            }
+        },450L)
         scope.launch { refreshState() }
     }
 
@@ -415,6 +457,7 @@ class AZimeService : InputMethodService() {
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
+        traceIme("finishView pending=${opening!=0L}")
         stopMeasurement()
         // 轮19.76：**这里不能收浮窗** —— 不少 App 在组合变化/自绘输入框刷新时会反复触发
         // onFinishInputView ⇒ 打两个字母浮窗就被关掉（用户实测"打两个字母就消失"）✗
@@ -438,9 +481,8 @@ class AZimeService : InputMethodService() {
             )
         }
         // 轮19.11：停止光标监听 + 清掉光标坐标
-        runCatching {
-            getCurrentInputConnection()?.requestCursorUpdates(0)
-        }
+        if(cursorSubscribed) runCatching {currentInputConnection?.requestCursorUpdates(0)}
+        cursorSubscribed=false
         uiState.update { it.copy(cursorLeft = -1, cursorBottom = -1) }
         // 语音 = 最重的可选资源：闲置后卸载（90s 宽限）
         scheduleSpeechEngineRelease()
@@ -448,10 +490,12 @@ class AZimeService : InputMethodService() {
     }
 
     override fun onWindowHidden() {
+        traceIme("hidden")
         FloatArt.reset()
         super.onWindowHidden()
     }
     override fun onWindowShown() {
+        traceIme("shown")
         super.onWindowShown()
         FloatArt.visible = true
     }
@@ -818,6 +862,7 @@ class AZimeService : InputMethodService() {
 
     /** 新复制文本入历史：去重后插到最前，上限 100 条（jqb 同款策略）。 */
     private fun recordClip(text: String) {
+        if(clipHistory.firstOrNull()==text)return
         clipHistory.remove(text)
         clipHistory.add(0, text)
         while (clipHistory.size > 100) clipHistory.removeAt(clipHistory.size - 1)
