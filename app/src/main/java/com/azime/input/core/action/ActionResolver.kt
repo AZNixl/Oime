@@ -55,7 +55,7 @@ object ActionResolver {
         "page:main", "page:symbols", "page:numpad", "page:emoji",
         "choose_page", "toggle_symbols",
         // Oime 内置
-        "deploy", "switch_ime", "clipboard", "menu",
+        "deploy", "switch_ime", "clipboard", "menu", "hide", "handwriting",
         // 轮19.52 新增：时间与重复（大小写不敏感，Date/ChineseDate/RepeatCommit 均可）
         "date", "time", "chinesedate", "repeatcommit",
     )

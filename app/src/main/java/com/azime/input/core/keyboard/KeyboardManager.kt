@@ -1,6 +1,7 @@
 package com.azime.input.core.keyboard
 
 import android.content.Context
+import com.azime.input.core.workshop.WorkshopOptions as Options
 import android.content.SharedPreferences
 import com.azime.input.data.keyboard.KeyboardPages
 import com.azime.input.data.model.KeyboardLayout
@@ -96,7 +97,7 @@ object KeyboardManager {
             ?: builtinByName(activeMain)
             ?: builtinByName(DEFAULT_MAIN)
             ?: KeyboardPages.qwerty
-        migrateSpaceGesture(raw)
+        if(isWorkshop()) raw else migrateSpaceGesture(raw)
     }
 
     /**
@@ -980,12 +981,14 @@ object KeyboardManager {
     }
 
     fun isWorkshop() = activeMain.startsWith("AI26_") && prefs.contains("base_$activeMain")
-    fun workshopColors(name:String):Map<String,String> = listOf("key","function","accent").mapNotNull { k->
+    fun workshopColors(name:String):Map<String,String> = (prefs.getStringSet("ws_palette_$name",null) ?: setOf("key","function","accent")).mapNotNull { k->
         prefs.getString("ws_${name}_$k",null)?.let { k to it }
     }.toMap()
     fun restoreWorkshop() = synchronized(lock) {
         val old=prefs.getString("base_$activeMain",null) ?: error("没有上一个布局")
-        require(loadLayout(old)!=null){"原布局已移除"};setActiveMainLocked(old)
+        require(loadLayout(old)!=null){"原布局已移除"}
+        prefs.getString("before_$activeMain",null)?.let { raw->val e=prefs.edit(); Options.restore(e,raw);e.apply();preferredPage=prefs.getString(PREF_PREFERRED_PAGE,DEFAULT_PAGE)?:DEFAULT_PAGE }
+        setActiveMainLocked(old)
     }
     internal fun installWorkshop(base:KeyboardLayout,d:com.azime.input.core.workshop.Draft) = synchronized(lock) {
         require(mainLayout()==base && activeMain==base.name){"原布局已变化，请重新进入"}
@@ -997,9 +1000,45 @@ object KeyboardManager {
             require(gson.fromJson(tmp.readText(),KeyboardLayout::class.java)==saved){"布局校验失败"}
             check(tmp.renameTo(file)){"无法保存布局"}
         } finally {tmp.delete()}
-        val edit=prefs.edit().putString("base_$name",base.name)
+        val edit=prefs.edit().putString("base_$name",base.name).putString("before_$name",Options.snapshot(prefs)).putStringSet("ws_palette_$name",d.colors.keys.toSet())
+        Options.write(edit,d.options)
         d.colors.forEach{(k,v)->edit.putString("ws_${name}_$k",v)}
-        edit.apply();customs[name]=saved;setActiveMainLocked(name)
+        edit.putString(PREF_ACTIVE_MAIN,name)
+        check(edit.commit()) { "保存失败，请检查剩余空间" }
+        preferredPage=prefs.getString(PREF_PREFERRED_PAGE,DEFAULT_PAGE)?:DEFAULT_PAGE
+        customs[name]=saved;activeMain=name;bumpLayoutRev()
+    }
+    private fun checkpoint(c:Context)=android.util.AtomicFile(File(c.noBackupFilesDir,"workshop-checkpoint.json"))
+    fun checkpointTime(c:Context)=checkpoint(c).baseFile.lastModified()
+    fun checkpointSave(c:Context)=synchronized(lock){
+        val l=mainLayout();require(l.name==activeMain && namePattern.matches(l.name))
+        val j=org.json.JSONObject().put("layout",gson.toJson(l)).put("keyboard",Options.snapshot(prefs))
+            .put("colors",org.json.JSONObject(workshopColors(l.name))).put("ai",isWorkshop())
+        val f=checkpoint(c);val out=f.startWrite()
+        try{out.write(j.toString().toByteArray());f.finishWrite(out)}catch(e:Exception){f.failWrite(out);throw e}
+        check(f.readFully().contentEquals(j.toString().toByteArray())){"还原点校验失败"}
+    }
+    fun checkpointRestore(c:Context)=synchronized(lock){
+        val j=org.json.JSONObject(String(checkpoint(c).readFully(),Charsets.UTF_8))
+        val l=gson.fromJson(j.getString("layout"),KeyboardLayout::class.java)
+        require(namePattern.matches(l.name) && l.name !in ReservedPageNames && l.rows.isNotEmpty())
+        val e=prefs.edit();Options.restore(e,j.getString("keyboard"))
+        val col=j.getJSONObject("colors");val fields=col.keys().asSequence().toSet()
+        val existing=loadLayout(l.name)
+        val copy=existing!=l && l.name !in mainBuiltinNames().filter{it!="qwerty"}
+        val name=if(copy) "AI26_restore_"+System.currentTimeMillis() else l.name
+        if(copy){
+            val fresh=l.copy(name=name);val dest=layoutFile(name);require(!dest.exists())
+            val file=android.util.AtomicFile(dest);val out=file.startWrite()
+            try{out.write(gson.toJson(fresh).toByteArray());file.finishWrite(out)}catch(ex:Exception){file.failWrite(out);throw ex}
+            check(gson.fromJson(dest.readText(),KeyboardLayout::class.java)==fresh)
+            customs[name]=fresh;e.putString("base_$name",l.name)
+        }
+        if(j.getBoolean("ai") && !copy && !prefs.contains("base_$name")) e.putString("base_$name",DEFAULT_MAIN)
+        for(k in fields){val color=col.getString(k);require(color.matches(Regex("#[0-9a-fA-F]{6}")));e.putString("ws_${name}_$k",color)}
+        check(e.putStringSet("ws_palette_$name",fields).putString(PREF_ACTIVE_MAIN,name).commit())
+        preferredPage=prefs.getString(PREF_PREFERRED_PAGE,DEFAULT_PAGE)?:DEFAULT_PAGE
+        activeMain=name;bumpLayoutRev()
     }
     private fun layoutFile(name: String) = File(dir, "$name.json")
 }

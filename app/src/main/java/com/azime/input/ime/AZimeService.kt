@@ -1331,6 +1331,7 @@ class AZimeService : InputMethodService() {
             "clipboard" -> onKeyAction(KeyAction.ToggleClipboardPanel)
             // 轮19.116：手写板 —— 键盘编辑器里写 handwriting / handwrite 都能唤出 ✓
             "handwriting", "handwrite", "hand_write" -> onKeyAction(KeyAction.OpenHandwriting)
+            "hide" -> onKeyAction(KeyAction.HideKeyboard)
             "menu" -> onKeyAction(KeyAction.ToggleMenuPanel)
             "deploy" -> onKeyAction(KeyAction.Deploy)
             // 轮19.52 新增内置动作

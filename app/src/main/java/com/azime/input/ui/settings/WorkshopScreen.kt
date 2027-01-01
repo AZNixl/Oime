@@ -21,13 +21,14 @@ import kotlinx.coroutines.*
 
 @Composable private fun DraftView(d:Draft){
     val c=keyboardColors()
-    Column(Modifier.fillMaxWidth().background(c.bg,RoundedCornerShape(12.dp)).padding(5.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+    val surface=d.colors["background"]?.let{Color(android.graphics.Color.parseColor(it))}?:c.bg
+    Column(Modifier.fillMaxWidth().background(surface,RoundedCornerShape(12.dp)).padding(5.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
         d.layout.rows.forEach{r->Row(Modifier.fillMaxWidth().height((30f*(r.keys.maxOfOrNull{it.height}?:1f)).dp),horizontalArrangement=Arrangement.spacedBy(3.dp)){
             r.keys.forEach{k->
                 val role=when(k.type){KeyType.ENTER->"accent";KeyType.CHARACTER,KeyType.SPACE->"key";else->"function"}
-                val bg=d.colors[role]?.let{Color(android.graphics.Color.parseColor(it))}?:when(role){"key"->c.keyBg;"accent"->c.accentKeyBg;else->c.funcKeyBg}
+                val bg=(d.colors[Patch.id(k)]?:d.colors[role])?.let{Color(android.graphics.Color.parseColor(it))}?:when(role){"key"->c.keyBg;"accent"->c.accentKeyBg;else->c.funcKeyBg}
                 if(k.code=="spacer") Spacer(Modifier.weight(k.width)) else Box(Modifier.weight(k.width).fillMaxHeight().background(bg,RoundedCornerShape(5.dp)),contentAlignment=Alignment.Center){
-                    Text(k.label.ifBlank{if(k.code=="space")"空格" else k.code},fontSize=13.sp,maxLines=1,color=if(bg.luminance()>0.18f) Color.Black else Color.White)
+                    Text(k.label.ifBlank{if(k.code=="space")"空格" else k.code},fontSize=13.sp,maxLines=1,color=d.colors[if(k.type==KeyType.ENTER)"accentText" else "text"]?.let{Color(android.graphics.Color.parseColor(it))}?:if(bg.luminance()>0.18f) Color.Black else Color.White)
                 }
             }
         }}
@@ -36,15 +37,17 @@ import kotlinx.coroutines.*
 @Composable internal fun WorkshopScreen(padding:PaddingValues,settings:()->Unit){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope()
     var base by remember{mutableStateOf(KM.mainLayout())}
-    val origin=remember(base){Draft(base,KM.workshopColors(base.name))}
-    var history by remember(base){mutableStateOf(listOf(origin))};var index by remember(base){mutableStateOf(0)}
+    var checkpoint by remember{mutableStateOf(KM.checkpointTime(ctx))}
+    var generation by remember{mutableStateOf(0)}
+    val origin=remember(base,generation){Draft(base,KM.workshopColors(base.name))}
+    var history by remember(base,generation){mutableStateOf(listOf(origin))};var index by remember(base,generation){mutableStateOf(0)}
     val draft=history[index];var before by remember{mutableStateOf(false)}
     var instruction by remember{mutableStateOf("")};var ref by remember{mutableStateOf("")};var note by remember{mutableStateOf("先试离线示例，或描述想改的键位。")}
     var busy by remember{mutableStateOf(false)};var dialog by remember{mutableStateOf("")};var job by remember{mutableStateOf<Job?>(null)}
     val link=remember { AiLinks.resolve(ctx,AiLinks.STUDIO) };val channel=link?.name?:"未配置";val model=link?.model.orEmpty()
     fun accept(raw:String){
         runCatching{Patch.apply(draft,raw)}.onSuccess{next->
-            if(next.layout==draft.layout && next.colors==draft.colors) note=next.report.ifBlank{"未产生变化"}
+            if(next.layout==draft.layout && next.colors==draft.colors && next.options==draft.options) note=next.report.ifBlank{"未产生变化"}
             else {history=history.take(index+1).takeLast(20)+next;index=history.lastIndex;before=false;note=next.report.ifBlank{"草稿已更新"}}
         }.onFailure{note="未修改：${it.message?.take(120)}"}
     }
@@ -57,12 +60,18 @@ import kotlinx.coroutines.*
     }}
     val valid=Patch.valid(base)
     Column(Modifier.padding(padding).fillMaxSize().padding(horizontal=14.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)){
+        Row(Modifier.horizontalScroll(rememberScrollState())){
+            TextButton(enabled=!busy,onClick={dialog="保存还原点"}){Text("保存现有配置")}
+            TextButton(enabled=!busy && checkpoint>0,onClick={dialog="还原"}){Text("一键还原")}
+        }
+        Text(if(checkpoint==0L)"未设还原点 · 建议测试前保存" else "还原点："+java.text.DateFormat.getDateTimeInstance().format(java.util.Date(checkpoint)),style=MaterialTheme.typography.bodySmall)
         Text("${base.name}  /  ${if(before)"应用前" else "草稿 $index"}",style=MaterialTheme.typography.titleMedium)
-        if(valid) DraftView(if(before)origin else draft) else Text("首版仅支持标准 26 键及其重排布局。请先在键盘编辑器切换到 26 键。")
+        if(valid) DraftView(if(before)origin else draft) else Text("需以 26 键及支持的扩展键为基础。请先在键盘编辑器切换到 26 键。")
         Row(Modifier.horizontalScroll(rememberScrollState())){
             TextButton(onClick={before=!before}){Text(if(before)"看草稿" else "看原版")}
             TextButton(enabled=!busy && index>0,onClick={index--;before=false;note=history[index].report}){Text("撤销")}
             TextButton(enabled=!busy && index<history.lastIndex,onClick={index++;before=false;note=history[index].report}){Text("重做")}
+            TextButton(enabled=!busy && valid,onClick={accept(Patch.spaceDemo)}){Text("空格长按切中英")}
             TextButton(enabled=!busy && valid,onClick={accept(Patch.demo)}){Text("离线示例：QP 下移")}
         }
         Text(note,color=MaterialTheme.colorScheme.primary)
@@ -73,7 +82,7 @@ import kotlinx.coroutines.*
             TextButton(enabled=!busy,onClick={ref=""}){Text("清空附件")}
             TextButton(enabled=!busy,onClick=settings){Text("AI 设置")}
         }
-        Text("$channel · ${model.ifBlank{"默认模型"}}\n仅支持布局、键宽高、三类键色、字母长按及四向手势。未应用草稿离开即丢弃。",style=MaterialTheme.typography.bodySmall)
+        Text("$channel · ${model.ifBlank{"默认模型"}}\n支持 26 键扩展、数字行、功能键手势、键帽、气泡、单键配色与全局键盘参数。未应用草稿离开即丢弃。",style=MaterialTheme.typography.bodySmall)
         if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(8.dp)){
             Button(enabled=!busy && valid && (instruction.isNotBlank()||ref.isNotBlank()),onClick={if(link?.ready()!=true)note="请先配置 AI 服务商与模型" else dialog="发送"}){Text("发送给 AI")}
@@ -86,11 +95,13 @@ import kotlinx.coroutines.*
     if(dialog.isNotEmpty()){
         val op=dialog
         val payload=if(op=="发送")Patch.request(draft,instruction.ifBlank{"将提供的配置中可兼容的布局、配色和手势转换为当前键盘的补丁，说明无法迁移项。"},ref) else ""
-        AlertDialog(onDismissRequest={dialog=""},title={Text(when(op){"发送"->"发送至 $channel · $model？";"应用"->"切换到新布局？";else->"恢复上一布局？"})},text={
+        AlertDialog(onDismissRequest={dialog=""},title={Text(when(op){"发送"->"发送至 $channel · $model？";"应用"->"切换到新布局？";"保存还原点"->"保存当前生效配置？";"还原"->"回到手动还原点？";else->"恢复上一布局？"})},text={
             Column(Modifier.verticalScroll(rememberScrollState())){
                 if(op=="发送"){Text("下方内容和固定补丁协议将发送给模型。请检查并移除个人信息、密钥与私人短语。配置仅本轮发送，不执行脚本。")
                     Text(payload,fontSize=13.sp)} else if(op=="应用"){Text("保留原布局，另存为 AI26 副本。可在工坊恢复。")
-                    history.drop(1).take(index).forEach{Text(it.report)}}else Text("当前副本仍会保存在键盘编辑器。")
+                    history.drop(1).take(index).forEach{Text(it.report)}}else if(op=="保存还原点")Text("保存当前生效的主键盘、工坊配色及可编辑键盘参数，覆盖旧还原点。不保存草稿、API、词库或输入内容。")
+                else if(op=="还原")Text("恢复保存时的键盘和参数并清空草稿。已生成的副本不会被删除。")
+                else Text("撤销上次布局和全局键盘参数。当前副本仍保留。")
             }
         },dismissButton={TextButton(onClick={dialog=""}){Text("取消")}},confirmButton={TextButton(onClick={dialog=""
             if(op=="发送"){
@@ -100,7 +111,9 @@ import kotlinx.coroutines.*
                     }finally{if(isActive){busy=false;job=null}}
                 }
             }else{
-                busy=true;scope.launch{try{withContext(Dispatchers.IO){if(op=="应用")KM.installWorkshop(base,draft) else KM.restoreWorkshop()};base=KM.mainLayout();before=false;note="已切换至 ${base.name}"}catch(e:Exception){note="未切换：${e.message}"}finally{busy=false}}
+                busy=true;scope.launch{try{withContext(Dispatchers.IO){when(op){"应用"->KM.installWorkshop(base,draft);"保存还原点"->KM.checkpointSave(ctx);"还原"->KM.checkpointRestore(ctx);else->KM.restoreWorkshop()}}
+                    if(op=="保存还原点"){checkpoint=KM.checkpointTime(ctx);note="已保存当前生效配置，后续测试不会覆盖此还原点"}
+                    else{base=KM.mainLayout();generation++;before=false;note="已切换至 ${base.name}"}}catch(e:Exception){note="未切换：${e.message}"}finally{busy=false}}
             }
         }){Text("确认$op")}})
     }
