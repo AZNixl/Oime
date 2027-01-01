@@ -183,7 +183,7 @@ sealed interface KeyAction {
     data object CapsLock : KeyAction
     data class OpenPage(val page: String) : KeyAction
     /** 红摇杆：按步移动光标（cursor=1 字/步 / pointer=远距跳转）。 */
-    data class Joystick(val dx: Int) : KeyAction
+    data class Joystick(val dx: Int,val select:Boolean=false,val gesture:Long=0L) : KeyAction
     data class SetJoystickMode(val mode: String) : KeyAction
     data object OpenSettings : KeyAction
     /** 打开键盘布局编辑器（反馈轮16：O 菜单直达入口）。 */
@@ -1506,6 +1506,7 @@ private fun ToolbarRow(
 
                 // ── ○ 菜单键（居中，圆环造型）：点击开菜单 / 长按语音 /
                 //    横向拖动移光标（呼啦圈）/ 下滑收起键盘 / **上滑呼出应用弧**（轮19.6） ──
+                val chord=LocalRingChord.current
                 var oPressing by remember { mutableStateOf(false) }
                 var oLongFired by remember { mutableStateOf(false) }
                 // 圆环内点偏移（拖动时跟随手指，限幅在圆环半径内；反馈轮10）
@@ -1632,10 +1633,13 @@ private fun ToolbarRow(
                 Box(
                     modifier = Modifier
                         .size(29.dp)
-                        .pointerInput(Unit) {
+                        .pointerInput(chord) {
                             awaitEachGesture {
-                                awaitFirstDown(requireUnconsumed = false)
-                                oLongFired = false
+                                val ringDown=awaitFirstDown(requireUnconsumed = false)
+                                val selecting=chord.engage()
+                                val gestureId=System.nanoTime()
+                                oLongFired = selecting
+                                if(selecting) ringDown.consume()
                                 oPressing = true
                                 ringKnob = Offset.Zero
                                 showAppArc = false
@@ -1650,14 +1654,14 @@ private fun ToolbarRow(
                                 // 槽 0 的中心在 ○ 键中心左侧 108dp）
                                 val arcStepPx = with(this@pointerInput) { 54.dp.toPx() }
                                 val arcFirstPx = with(this@pointerInput) { (-108).dp.toPx() }
-                                var anchor: Offset? = null
+                                var anchor: Offset? = if(selecting) ringDown.position else null
                                 var swipedDown = false
                                 var swipedUp = false
                                 // 轮19.11：下滑关闭悬浮栏后，本次手势不再参与其它判定
                                 var gestureDone = false
                                 while (true) {
                                     val ev = awaitPointerEvent()
-                                    val ch = ev.changes.firstOrNull() ?: break
+                                    val ch = ev.changes.firstOrNull { it.id==ringDown.id } ?: break
                                     if (!ch.pressed) {
                                         // 反馈轮16：长按（语音）/拖动（移光标）后的抬起事件消费掉，
                                         // 不再交给后面的 clickable —— 避免松手时又弹出 ○ 菜单
@@ -1668,6 +1672,16 @@ private fun ToolbarRow(
                                     val a = anchor!!
                                     val dx = ch.position.x - a.x
                                     val dy = ch.position.y - a.y
+                                    if(selecting){
+                                        ch.consume()
+                                        if(chord.shift!=null && abs(dx)>=stepPx){
+                                            val steps=(dx/stepPx).toInt()
+                                            onAction(KeyAction.Joystick(steps,true,gestureId))
+                                            anchor=Offset(a.x+steps*stepPx,a.y)
+                                            com.azime.input.core.haptic.HapticsManager.haptic(com.azime.input.core.haptic.HapticsManager.Type.STEP)
+                                        }
+                                        continue
+                                    }
                                     // 上滑：呼出应用弧（松手才启动）
                                     if (!swipedUp && dy < -upPx && abs(dy) > abs(dx)) {
                                         swipedUp = true
@@ -3471,7 +3485,9 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
     // 气泡多行时上滑换行步长（一行 5 项，上滑一行 = 前缀 +5）
     val longRowStepPx = with(density) { 30.dp.toPx() }
 
-    val hasGestures = longPressSymbols.isNotEmpty() || autoRepeat || hasCustomLong || isPageKey ||
+    val chord=LocalRingChord.current
+    val shiftKey=key.type==KeyType.MODIFIER && key.code=="shift"
+    val hasGestures = shiftKey || longPressSymbols.isNotEmpty() || autoRepeat || hasCustomLong || isPageKey ||
         key.swipeUp != null || key.swipeDown != null || key.swipeLeft != null || key.swipeRight != null
 
     // 长按定时器（触发时间设置内可调，默认 180ms；触发前移动超 5dp 取消）
@@ -3481,6 +3497,7 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
             if (pressing && !longFired && !longCancelled) {
                 taps?.finish()
                 when {
+                    shiftKey -> Unit // decide long Shift on release, once the chord is ruled out
                     curSymbols.isNotEmpty() -> {
                         // 轮19.21：长按即打点——记录本次气泡的真实列表与英文状态
                         com.azime.input.core.diag.Diag.log("Sym", "show code=${key.code} ascii=${curState.asciiMode} list=$curSymbols")
@@ -3576,9 +3593,12 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
         val currentState by rememberUpdatedState(state)
         // 轮19.55：key 用**整个数据类**做 key（原来只有 code/longClick/page）——
         // 否则编辑了四向滑动动作后，手势块不会重启 ⇒ 用的还是旧动作（用户反馈"改了不即时生效"）
-        baseModifier = baseModifier.pointerInput(key, state.page, taps) {
+        baseModifier = baseModifier.pointerInput(key, state.page, taps, chord) {
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
+                if(shiftKey) chord.press(down.id.value)
+                try {
+                var upTime=down.uptimeMillis
                 longFired = false
                 longCancelled = false
                 pressing = true
@@ -3598,8 +3618,9 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
 
                 while (true) {
                     val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull() ?: break
-                    if (!change.pressed) break
+                    val change = event.changes.firstOrNull{it.id==down.id} ?: break
+                    if (!change.pressed) {upTime=change.uptimeMillis;break}
+                    if(shiftKey && chord.used) continue
                     val dx = change.position.x - startX
                     val dy = change.position.y - startY
 
@@ -3681,6 +3702,8 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
                 swipePreview = null
 
                 when {
+                    shiftKey && chord.used -> Unit
+                    shiftKey && activeDir==null && !longCancelled && hasCustomLong && upTime-down.uptimeMillis>=KeyboardManager.longPressMs() -> onAction(KeyAction.Resolved(key.longClick!!))
                     selectEngaged -> {
                         // 松手：删除选区（选区为空时 service 端安全跳过）
                         onAction(KeyAction.DeleteSelection)
@@ -3705,6 +3728,10 @@ private fun RowScope.KeyboardKey(key: Key, state: KeyboardUiState, onAction: (Ke
                         showBubble = false
                     }
                     !longFired -> tapKey()
+                }
+                } finally {
+                    if(shiftKey) chord.release(down.id.value)
+                    pressing=false
                 }
             }
         }
@@ -4558,7 +4585,7 @@ private fun AiToolbarKey(c: KeyboardColors, onAction: (KeyAction) -> Unit) {
                     onAction(KeyAction.AiModePicked)
                 }
             }
-            AiMenuItem("关闭", false, c) { ai.turnOff(); open = false }
+            AiMenuItem("关闭", false, c) { onAction(KeyAction.AiCancel); open = false }
         }
     }
 }

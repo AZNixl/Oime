@@ -29,6 +29,8 @@ import com.azime.input.core.rime.toCandidate
 import com.azime.input.core.speech.SpeechEngineManager
 import com.azime.input.ui.editor.KeyboardEditorActivity
 import com.azime.input.ui.keyboard.AzimeKeyboardScreen
+import com.azime.input.ui.keyboard.LocalRingChord
+import com.azime.input.ui.keyboard.RingChord
 import com.azime.input.ui.keyboard.KeyAction
 import com.azime.input.ui.keyboard.KeyboardUiState
 import com.azime.input.ui.settings.SettingsActivity
@@ -76,6 +78,8 @@ class AZimeService : InputMethodService() {
 
     /** 摇杆「快捷指针」选区锚点（-1 表示未开始）。 */
     private var joystickAnchor = -1
+    private var selectionEnd = -1
+    private var selectionGesture = 0L
 
     // ── 剪贴板历史 / 收藏（jqb.lua 风格，持久化 clipboard.json / phrase.json） ──
     private val clipHistory = mutableListOf<String>()
@@ -265,7 +269,10 @@ class AZimeService : InputMethodService() {
                     composeView.setContent {
                         MaterialTheme(colorScheme = lightColorScheme()) {
                             val state by uiState.collectAsState()
-                            AzimeKeyboardScreen(state = state, onAction = ::onKeyAction, voiceRms = voiceRmsState)
+                            val chord=androidx.compose.runtime.remember(FloatArt.session){RingChord()}
+                            androidx.compose.runtime.CompositionLocalProvider(LocalRingChord provides chord) {
+                                AzimeKeyboardScreen(state = state, onAction = ::onKeyAction, voiceRms = voiceRmsState)
+                            }
                         }
                     }
                 }
@@ -869,6 +876,7 @@ class AZimeService : InputMethodService() {
     }
 
     private fun onKeyAction(action: KeyAction) {
+        val actionTarget=if(action is KeyAction.Joystick || action is KeyAction.AiCancel) currentInputConnection else null
         val queued = if (action is KeyAction.CharKey) System.nanoTime() else 0L
         if (queued != 0L && android.os.Looper.myLooper() == android.os.Looper.getMainLooper() && measuredView != null) {
             if (drawStart == 0L || queued - drawStart > 1000000000L) drawStart = queued
@@ -1014,13 +1022,11 @@ class AZimeService : InputMethodService() {
                     refreshState()
                 }
                 is KeyAction.AiCancel -> {
+                    if(currentInputConnection !== actionTarget) return@launch
                     invalidateAi()
-                    runCatching {
-                        currentInputConnection?.let { ic ->
-                            ic.setComposingText("", 1)
-                            ic.finishComposingText()
-                        }
-                    }
+                    // Keep the displayed host composition. Empty replacement would delete it.
+                    runCatching { actionTarget?.finishComposingText() }
+                    RimeManager.clearComposition()
                     com.azime.input.core.ai.AiSession.turnOff()
                     refreshState()
                 }
@@ -1114,7 +1120,9 @@ class AZimeService : InputMethodService() {
                 KeyAction.CapsLock -> uiState.update { it.copy(capsOn = !it.capsOn, shiftOn = false) }
                 is KeyAction.OpenPage -> uiState.update { it.copy(page = action.page) }
                 is KeyAction.SwitchPage -> uiState.update { it.copy(page = action.page) }
-                is KeyAction.Joystick -> joystickMove(action.dx)
+                is KeyAction.Joystick -> if(actionTarget!=null && currentInputConnection===actionTarget) {
+                    if(action.select) extendByRing(actionTarget,action.dx,action.gesture) else joystickMove(action.dx)
+                }
                 is KeyAction.SetJoystickMode -> uiState.update { it.copy(joystickMode = action.mode) }
                 KeyAction.OpenSettings -> {
                     val intent = Intent(this@AZimeService, SettingsActivity::class.java)
@@ -1509,6 +1517,35 @@ class AZimeService : InputMethodService() {
     }
 
     /** 红摇杆：cursor 模式 1 字/步；pointer（快捷指针）10 字/步远距跳转。 */
+    private fun extendByRing(ic:android.view.inputmethod.InputConnection, dx:Int, gesture:Long) {
+        val ex=runCatching{ic.getExtractedText(android.view.inputmethod.ExtractedTextRequest(),0)}.getOrNull()
+        val text=ex?.text
+        if(ex!=null && text!=null && ex.selectionStart>=0 && ex.selectionEnd>=0){
+            if(selectionGesture!=gesture || joystickAnchor<0){
+                selectionGesture=gesture
+                joystickAnchor=ex.startOffset+ex.selectionStart
+                selectionEnd=ex.startOffset+ex.selectionEnd
+            }
+            var p=selectionEnd-ex.startOffset
+            if(p in 0..text.length){
+                repeat(kotlin.math.abs(dx).coerceAtMost(48)) {
+                    if(dx<0 && p>0) p=Character.offsetByCodePoints(text,p,-1)
+                    if(dx>0 && p<text.length) p=Character.offsetByCodePoints(text,p,1)
+                }
+                val dest=ex.startOffset+p
+                if(dest!=selectionEnd && runCatching{ic.setSelection(joystickAnchor,dest)}.getOrDefault(false)){
+                    selectionEnd=dest
+                    return
+                }
+            }
+        }
+        joystickAnchor=-1
+        val key=if(dx<0) android.view.KeyEvent.KEYCODE_DPAD_LEFT else android.view.KeyEvent.KEYCODE_DPAD_RIGHT
+        repeat(kotlin.math.abs(dx).coerceAtMost(48)) {
+            val now=android.os.SystemClock.uptimeMillis()
+            for(a in 0..1) ic.sendKeyEvent(android.view.KeyEvent(now,now,a,key,0,android.view.KeyEvent.META_SHIFT_ON))
+        }
+    }
     private fun joystickMove(dx: Int) {
         val ic = currentInputConnection ?: return
         val stride = if (uiState.value.joystickMode == "pointer") 10 else 1
@@ -1918,7 +1955,9 @@ class AZimeService : InputMethodService() {
                     toast("请等待当前结果")
                     return
                 }
+                if(ai.result.isBlank() && original.isNotBlank()){toast("暂无可定稿的结果");return}
                 runCatching { ic.finishComposingText() }
+                ai.edit=androidx.compose.ui.text.input.TextFieldValue("")
                 ai.result = ""
             }
             else -> {
@@ -2005,7 +2044,7 @@ class AZimeService : InputMethodService() {
                 ai.normalizePunctuation(r.text, if (ai.reverse) "简体中文" else ai.targetLang)
             }
             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
-                if (valid()) {
+                if (valid() && (out.isNotEmpty() || ai.result.isNotEmpty())) {
                     ai.result = out
                     runCatching { ic.setComposingText(out, 1) }
                 }
