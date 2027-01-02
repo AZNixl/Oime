@@ -37,7 +37,7 @@ python3 "$root/tools/rime/prepare.py"
 for abi in arm64-v8a armeabi-v7a; do
   out=$work/$abi
   cmake -S . -B "$out" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$ndk/build/cmake/android.toolchain.cmake" -DANDROID_PLATFORM=android-23 -DANDROID_ABI="$abi" -DANDROID_STL=c++_static -DCMAKE_BUILD_TYPE=Release -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DCMAKE_POSITION_INDEPENDENT_CODE=ON
-  cmake --build "$out" --target rime_jni -j3
+  cmake --build "$out" --target rime_jni -j4 -- -k 12
   dest=$work/libs/$abi; mkdir -p "$dest"
   so=$(find "$out" -name librime_jni.so -print -quit)
   "$ndk"/toolchains/llvm/prebuilt/*/bin/llvm-strip --strip-unneeded "$so" -o "$dest/librime_jni.so"
