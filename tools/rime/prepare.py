@@ -7,3 +7,8 @@ s=s[:i]+'''    bool deploy() {
     }
 
 '''+s[j:];p.write_text(s)
+s=p.read_text()
+if 'RimeEngine_nativeEngineVersion' not in s:
+    p.write_text(s+'''\nextern "C" JNIEXPORT jstring JNICALL Java_com_kingzcheung_xime_rime_RimeEngine_nativeEngineVersion(JNIEnv* env,jobject) {
+  return env->NewStringUTF(rime_get_api()->get_version());
+}\n''')

@@ -928,7 +928,8 @@ class AZimeService : InputMethodService() {
         }
     }
     private fun onKeyAction(action: KeyAction) {
-        if(RimeManager.isRedeploying() && action!=KeyAction.HideKeyboard){return}
+        if(RimeManager.publishing && action!=KeyAction.HideKeyboard)return
+        if(RimeManager.isRedeploying() && (action==KeyAction.Deploy || action is KeyAction.SelectSchema)){toast("正在部署，请稍候");return}
         val actionTarget=if(action is KeyAction.Joystick || action is KeyAction.AiCancel) currentInputConnection else null
         val queued = if (action is KeyAction.CharKey) System.nanoTime() else 0L
         if (queued != 0L && android.os.Looper.myLooper() == android.os.Looper.getMainLooper() && measuredView != null) {
@@ -1192,9 +1193,9 @@ class AZimeService : InputMethodService() {
                 KeyAction.Deploy -> {
                     // 重新部署方案（○ 菜单 / 方案设置页）
                     uiState.update { it.copy(statusMessage = "正在重新部署方案…") }
-                    toast("部署中，请稍候再输入")
+                    toast("后台独立编译中，请勿修改方案")
                     val ok=RimeManager.deployImportedSchemas(applicationContext)
-                    toast(if(ok) "部署完成，方案已重新加载" else "部署或重新加载失败，请检查方案与日志")
+                    toast(if(ok) "Rime 1.19.2 部署及加载成功" else "部署或重新加载失败，请检查方案与日志")
                 }
                 KeyAction.ToggleThemeMode -> {
                     // 反馈轮12：O 菜单亮暗切换——跟随系统时按当前实际状态取反，

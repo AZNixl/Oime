@@ -62,6 +62,7 @@ object RimeManager {
         val userDir = userDirForGroup(context, currentGroupId(context))
         sharedDir.mkdirs()
         userDir.mkdirs()
+        Deployment.recover(userDir)
 
         // 同步内置公共资产（default.yaml/opencc/内置方案）到 shared 目录
         val assetsChanged = try {
@@ -71,25 +72,14 @@ object RimeManager {
             return@withContext false
         }
 
-        if (!RimeEngine.isInitialized()) {
-            RimeEngine.getInstance().initialize(
-                userDataDir = userDir.absolutePath,
-                sharedDataDir = sharedDir.absolutePath,
-            )
+        val engine=RimeEngine.getInstance()
+        if(!File(userDir,"build/default.yaml").isFile || assetsChanged){
+            return@withContext deployImportedSchemas(context)
         }
-        // 关键：librime 不会在 initialize 后自动部署。
-        // 组目录的方案在此处被编译到 <组目录>/build/（与 trime2 一致）。
-        if (RimeEngine.getInstance().getAvailableSchemas().isEmpty() || assetsChanged) {
-            val kicked = RimeEngine.getInstance().startMaintenance(true)
-            Log.i(TAG, "kick full maintenance: kicked=$kicked")
-            // 轮17.1 修复：触发维护后立即等待完成（避免 build/ 目录被清空后没有重新生成）
-            if (kicked) {
-                ensureSessionAfterMaintenance()
-            }
-        }
+        if (!RimeEngine.isInitialized()) engine.initialize(userDir.absolutePath,sharedDir.absolutePath)
+        if(engine.getAvailableSchemas().isEmpty())return@withContext deployImportedSchemas(context)
         RimeEngine.isInitialized()
     }
-
     /** 引擎是否可用（已初始化且有可用方案）。 */
     /**
      * 轮19.9：输入法服务销毁时释放引擎（对齐 trime2 `Rime.finalize()` /
@@ -597,6 +587,8 @@ object RimeManager {
 
     private val redeploying=java.util.concurrent.atomic.AtomicBoolean(false)
     fun isRedeploying()=redeploying.get()
+    @Volatile var publishing=false
+        private set
     suspend fun deployImportedSchemas(context: Context):Boolean = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) {
         if(!engineOk || !redeploying.compareAndSet(false,true))return@withContext false
         val group=currentGroupId(context)
@@ -606,22 +598,31 @@ object RimeManager {
             val user=userDirForGroup(context,group)
             val shared=sharedDirOf(context)
             user.mkdirs();shared.mkdirs()
+            Deployment.recover(user)
             val engine=RimeEngine.getInstance()
-            if(!RimeEngine.isInitialized()){
-                syncAssets(context,shared)
-                engine.initialize(user.absolutePath,shared.absolutePath)
-            }
-            sessionReady=false
-            ok=engine.maintainAndReload(user.absolutePath,shared.absolutePath,groupPreferredSchemaId(context,group)) && currentGroupId(context)==group
-            sessionReady=ok
+            check(engine.engineVersion()=="1.19.2")
+            if(!RimeEngine.isInitialized())syncAssets(context,shared)
+            val next=Deployment.prepare(context.applicationContext,user)
+            try{
+                check(currentGroupId(context)==group)
+                publishing=true
+                sessionReady=false
+                ok=engine.publishWorkspace(user,shared,next,groupPreferredSchemaId(context,group))
+                sessionReady=ok
+            }finally { if(next.exists())next.deleteRecursively() }
             if(ok)recordGroupSchema(context,engine.getCurrentSchema())
             ok
-        }catch(e:Exception){Log.e(TAG,"deploy/reload failed",e);false}
+        }catch(e:Exception){
+            sessionReady=RimeEngine.isInitialized() && currentSchema().isNotBlank()
+            com.azime.input.core.diag.Diag.warn("Deploy","failed ${e.javaClass.simpleName} ${e.message?.take(90)}")
+            false
+        }
         finally{
             clearDisplayNameCache()
+            publishing=false
             redeploying.set(false)
             com.azime.input.ime.AZimeService.instance?.afterDeploy()
-            com.azime.input.core.diag.Diag.info("Deploy","maintenance+reload ok=$ok ms=${android.os.SystemClock.elapsedRealtime()-start}")
+            com.azime.input.core.diag.Diag.info("Deploy","isolated 1.19.2 ok=$ok ms=${android.os.SystemClock.elapsedRealtime()-start}")
         }
     }
     // ── 资产同步 ──────────────────────────────────────────────

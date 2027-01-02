@@ -478,30 +478,33 @@ class RimeEngine {
         }
     }
 
-    /** Blocking IO worker only. Never hold a thread-owned lock across a coroutine suspension.
-     * Do not use nativeDeploy: that path removes installation.yaml. */
-    fun maintainAndReload(user:String, shared:String, preferred:String?):Boolean = locked {
-        if(!isInitialized || userDataDir!=user || nativeIsMaintaining()) return@locked false
-        val previous=if(nativeHasSession()) nativeGetCurrentSchema().orEmpty() else ""
+    private external fun nativeEngineVersion():String
+    fun engineVersion()=nativeEngineVersion()
+    /** Only the final handover takes the engine lock. Compiler runs in a separate process. */
+    internal fun publishWorkspace(user:File, shared:File, next:File, preferred:String?):Boolean = locked {
+        check(!isInitialized || (userDataDir==user.absolutePath && !nativeIsMaintaining()))
+        val previous=if(isInitialized && nativeHasSession()) nativeGetCurrentSchema().orEmpty() else ""
         val ascii=if(previous.isNotEmpty()) nativeGetOption("ascii_mode") else null
-        ensureT9SchemaPatchesForDeployedSchemas(user)
-        if(!nativeStartMaintenance(true)) return@locked false
-        val deadline=android.os.SystemClock.elapsedRealtime()+180000L
-        while(nativeIsMaintaining()){
-            if(android.os.SystemClock.elapsedRealtime()>=deadline){Log.e(TAG,"Maintenance timeout");return@locked false}
-            android.os.SystemClock.sleep(100L)
+        fun load():Boolean {
+            initialize(user.absolutePath,shared.absolutePath)
+            if(!isInitialized || !nativeCreateSession() || !nativeHasSession())return false
+            val schemas=nativeGetAvailableSchemas().orEmpty()
+            if(schemas.isEmpty())return false
+            val target=previous.takeIf{it in schemas} ?: preferred?.takeIf{it in schemas}
+                ?: nativeGetCurrentSchema()?.takeIf{it in schemas} ?: schemas.first()
+            if(nativeGetCurrentSchema()!=target && !nativeSwitchSchema(target))return false
+            if(ascii!=null) nativeSetOption("ascii_mode",ascii)
+            return nativeHasSession() && nativeGetCurrentSchema()==target
         }
-        // Drop old session and plugin instances after maintenance; reload from the same group.
         destroy()
-        initialize(user,shared)
-        if(!isInitialized || nativeIsMaintaining() || !nativeCreateSession() || !nativeHasSession()) return@locked false
-        val schemas=nativeGetAvailableSchemas().orEmpty()
-        if(schemas.isEmpty()) return@locked false
-        val target=previous.takeIf{it in schemas} ?: preferred?.takeIf{it in schemas}
-            ?: nativeGetCurrentSchema()?.takeIf{it in schemas} ?: schemas.first()
-        if(nativeGetCurrentSchema()!=target && !nativeSwitchSchema(target)) return@locked false
-        if(ascii!=null) nativeSetOption("ascii_mode",ascii)
-        nativeHasSession() && nativeGetCurrentSchema()==target
+        try{
+            com.azime.input.core.rime.Deployment.publish(user,next){
+                var valid=false
+                try{valid=load();valid}finally{if(!valid)destroy()}
+            }
+        }catch(e:Exception){
+            runCatching { load() };throw e
+        }
     }
     fun deploy(): Boolean {
         if (!isInitialized) return false

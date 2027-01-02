@@ -359,7 +359,7 @@ fun SettingsScreen(
                                         scope.launch {
                                             val ok=try { RimeManager.deployImportedSchemas(context.applicationContext) } finally { deploying=false }
                                             schemaRefreshRev++
-                                            Toast.makeText(context, if(ok) "部署完成，方案已重新加载" else "部署或重新加载失败，请检查方案与日志", Toast.LENGTH_LONG).show()
+                                            Toast.makeText(context, if(ok) "Rime 1.19.2 部署及加载成功" else "部署或重新加载失败，请检查方案与日志", Toast.LENGTH_LONG).show()
                                         }
                                     },
                             )

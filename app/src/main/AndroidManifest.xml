@@ -71,6 +71,7 @@
             android:theme="@style/Theme.AZime" />
 
         
+        <service android:name=".core.rime.OimeCompiler" android:exported="false" android:process=":rime_compile" />
         <!-- Input Method Service -->
         <service
             android:name=".ime.AZimeService"
