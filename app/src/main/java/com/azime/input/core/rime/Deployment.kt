@@ -21,7 +21,12 @@ class OimeCompiler : Service() {
             val result=runCatching {
                 require(job.matches(Regex("job-[a-f0-9-]{36}")))
                 val user=File(cacheDir,"compiler/$job")
-                val shared=File(filesDir,"rime/shared")
+                val probe=File(user,".oime-js-test").isFile
+                val shared=if(probe) File(user,"probe-shared").apply{mkdirs()} else File(filesDir,"rime/shared")
+                if(probe){
+                    android.system.Os.setenv("RIME_JS_TIMEOUT_MS","150",true)
+                    android.system.Os.setenv("RIME_JS_MEMORY_MB","32",true)
+                }
                 val engine=RimeEngine.getInstance()
                 check(RimeEngine.libLoaded && engine.engineVersion()=="1.19.2") {"engine"}
                 try {
@@ -34,6 +39,7 @@ class OimeCompiler : Service() {
                         check(id.isNotBlank() && !id.contains('/') && File(user,"build/$id.schema.yaml").isFile){"schema"}
                         check(engine.getSchemaString(id,"schema/schema_id")==id && engine.switchSchema(id) && engine.getCurrentSchema()==id){"verify"}
                     }
+                    if(probe) JsSmoke.verify(engine)
                 } finally { engine.destroy() }
                 true
             }
@@ -48,7 +54,18 @@ class OimeCompiler : Service() {
 }
 
 internal object Deployment {
-    private fun compile(ctx:Context, dir:File){
+    fun verifyJs(ctx:Context):String {
+        val dir=File(ctx.cacheDir,"compiler/job-${java.util.UUID.randomUUID()}")
+        val result=runCatching {
+            JsSmoke.prepare(dir)
+            compile(ctx.applicationContext,dir,35L)
+            "通过 · RIME 1.19.2 · JS / Lua 已注册\njsabc → Oime-ABC-6\njsxyz → Oime-XYZ-75\n非触发码 abc 未误触发"
+        }.getOrElse { "未通过 · ${it.message?.take(120)}" }
+        dir.deleteRecursively()
+        Diag.info("JsProbe",result.replace('\n',' '))
+        return result
+    }
+    private fun compile(ctx:Context, dir:File, timeout:Long=300L){
         val latch=CountDownLatch(1)
         var success=false
         var stage="connection"
@@ -63,7 +80,7 @@ internal object Deployment {
             override fun onServiceDisconnected(name:ComponentName){latch.countDown()}
         }
         check(ctx.bindService(Intent(ctx,OimeCompiler::class.java),link,Context.BIND_AUTO_CREATE)){"bind"}
-        try{check(latch.await(300,TimeUnit.SECONDS)){"compiler timeout"};check(success){"compiler: $stage"}}
+        try{check(latch.await(timeout,TimeUnit.SECONDS)){"compiler timeout"};check(success){"compiler: $stage"}}
         finally{ctx.unbindService(link)}
     }
     private fun stamp(root:File,to:File?):ByteArray {

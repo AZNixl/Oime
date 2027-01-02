@@ -417,6 +417,8 @@ fun SettingsScreen(
                 }
                 return@Scaffold
             }
+            var testingJs by remember { mutableStateOf(false) }
+            var jsResult by remember { mutableStateOf("在独立临时方案中验证 JS 候选，不切换当前输入方案。") }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -425,6 +427,22 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 contentPadding = PaddingValues(vertical = 8.dp),
             ) {
+                item {
+                    Card(colors=grayCardColors(),shape=settingsCardShape()) {
+                        Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                            Text("librime-js · 离线自检",style=MaterialTheme.typography.titleMedium)
+                            Text(jsResult,style=MaterialTheme.typography.bodyMedium)
+                            Button(enabled=!testingJs && !deploying,onClick={
+                                testingJs=true
+                                scope.launch {
+                                    try { jsResult=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+                                        com.azime.input.core.rime.Deployment.verifyJs(context.applicationContext)
+                                    }} finally { testingJs=false }
+                                }
+                            }) { Text(if(testingJs) "正在验证…" else "运行 JS 自检") }
+                        }
+                    }
+                }
                 // 父级菜单①：方案组（组单选 → 选中组后挂「方案管理」入口 → 下方只显示已选方案）
                 item {
                     Card(colors = grayCardColors(), shape = settingsCardShape()) { Column(Modifier.padding(vertical = 4.dp)) { SchemaList(onOpenManage = { showManage = true }, refreshRev = schemaRefreshRev) } }
