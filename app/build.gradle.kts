@@ -55,8 +55,8 @@ android {
         minSdk = 23
         targetSdk = 34
         // 版本号：每轮改动递增 versionCode（装机核对用），版本名在发版时确定。
-        versionCode = 222
-        versionName = "1.1.0-workshop09"
+        versionCode = 223
+        versionName = "1.1.0-rime119-lab01"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         
@@ -251,3 +251,13 @@ dependencies {
     androidTestImplementation("androidx.test.ext:junit:1.1.5")
     androidTestImplementation("androidx.test.espresso:espresso-core:3.5.1")
 }
+
+// Native lab: replace the vendored binary, never silently fall back to it.
+val engine119 = tasks.register<Exec>("buildRime119") {
+    workingDir(rootProject.projectDir)
+    commandLine("bash", "tools/rime/build119.sh", "${sdkPath}/ndk/$ndkVersionToUse")
+    inputs.dir(rootProject.file("tools/rime"))
+    outputs.dir(layout.buildDirectory.dir("native119/libs"))
+}
+android.sourceSets.getByName("main").jniLibs.setSrcDirs(listOf(file("build/native119/libs")))
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("JniLibFolders") }.configureEach { dependsOn(engine119) }
